@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearLocalData, DEFAULT_MODEL, defaultGroundingForModel, FREE_MODEL, getConfig, hasValidKeyChars, normalizeApiKey, saveConfig } from './config';
+import { clearLocalData, DEFAULT_MODEL, defaultGroundingForModel, getConfig, hasValidKeyChars, MODEL_OPTIONS, normalizeApiKey, saveConfig } from './config';
 
 class MemoryStorage {
   private data = new Map<string, string>();
@@ -38,10 +38,33 @@ describe('config storage', () => {
     expect(DEFAULT_MODEL).toBe('gemini-3.6-flash');
   });
 
-  it('preserves a saved Free model across reloads and uses Search by default', () => {
-    saveConfig({ apiKey: 'k', modelName: FREE_MODEL, rememberKey: true });
+  it.each(['gemini-2.5-flash', 'models/gemini-2.5-flash'])('requires a new choice for retired model %s', (modelName) => {
+    const saved = JSON.stringify({ apiKey: 'key', modelName, rememberKey: true });
+    local.setItem('locus_config', saved);
+
+    expect(getConfig()).toEqual({ apiKey: 'key', modelName: '', rememberKey: true });
+    expect(getConfig().modelName).toBe('');
+    expect(local.getItem('locus_config')).toBe(saved);
+    expect(MODEL_OPTIONS.some(({ id }) => id === modelName)).toBe(false);
+  });
+
+  it('preserves a tab-only key while waiting and saves the explicit replacement', () => {
+    local.setItem('locus_config', JSON.stringify({ modelName: 'gemini-2.5-flash', rememberKey: false }));
+    session.setItem('locus_session_key', 'tab-key');
+    const pending = getConfig();
+    expect(pending).toEqual({ apiKey: 'tab-key', modelName: '', rememberKey: false });
+
+    const replacement = { ...pending, modelName: 'gemini-3.8-flash' };
+    expect(saveConfig(replacement)).toBe(true);
+    expect(getConfig()).toEqual(replacement);
+    expect(local.getItem('locus_config')).not.toContain('tab-key');
+  });
+
+  it('preserves an explicitly selected Flash-Lite model and defaults it to Search', () => {
+    const saved = { apiKey: 'key', modelName: 'gemini-2.5-flash-lite', rememberKey: true };
+    expect(saveConfig(saved)).toBe(true);
     const config = getConfig();
-    expect(config.modelName).toBe('gemini-2.5-flash');
+    expect(config).toEqual(saved);
     expect(defaultGroundingForModel(config.modelName)).toBe('search');
     expect(defaultGroundingForModel(DEFAULT_MODEL)).toBe('maps');
   });

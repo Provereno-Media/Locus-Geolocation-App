@@ -11,8 +11,8 @@ LOCUS sends an image to Google Gemini with Google Maps or Google Search groundin
 <img width="1437" height="780" alt="locus" src="https://github.com/user-attachments/assets/2881fdc4-1c31-4d56-b9e7-05faeb698c29" />
 
 - **BYOK.** Runs entirely in the browser. Each user enters their own Gemini API key in Settings; the browser calls the Gemini API directly. Provereno servers never receive images or keys. See [ADR-001](docs/adr/ADR-001-access-tiers.md).
-- **Google Free tier.** Select **Gemini 2.5 Flash (Free, eligible existing projects)** in Settings. Switching to this model selects **WEB SEARCH**, which is also its default after a reload. Google offers free grounding quotas for this model but restricts access to projects that have used it before; it is not guaranteed for new projects. LOCUS does not automatically switch this selection to a model requiring billing. Checked against Google's [pricing](https://ai.google.dev/gemini-api/docs/pricing#gemini-2.5-flash) and [model availability](https://ai.google.dev/gemini-api/docs/models#gemini-2.5-flash) on 2026-10-26; terms and quotas may change.
-- **Gemini 3.x.** Search and Maps grounding require a project with billing enabled. The default model remains `gemini-3.6-flash`. Free search allowances on the paid tier do not make model input/output tokens free; see [Google's pricing](https://ai.google.dev/gemini-api/docs/pricing).
+- **Model selection.** Grounding with Gemini 3 requires a Google project with billing enabled. The default for new installations is `gemini-3.6-flash`. If you previously selected Gemini 2.5 Flash, choose and save a model in Settings to resume analysis and chat. See [Google's deprecations](https://aistudio.google.com/docs/deprecations#gemini-2.5-flash-deprecated-models) and [tool pricing](https://aistudio.google.com/docs/pricing#pricing-for-tools).
+- **Web Search without billing.** Choose **Gemini 2.5 Flash-Lite** in Settings if your Google project has access to it. Google restricts access to projects with prior Gemini 2.5 usage and applies free grounding quotas. LOCUS offers WEB SEARCH for this model. See [model availability and pricing](https://aistudio.google.com/docs/models/gemini-2.5-flash-lite).
 - **Pro tier** (planned) will use a Provereno-managed key through a server proxy. Both tiers share the `GeoProvider` interface in `src/services/geo`.
 
 Privacy note: on Google's free tier, submitted content may be used to improve Google products and may be reviewed by humans; with billing enabled, Google's paid-service terms apply.
@@ -37,11 +37,9 @@ Enter your Gemini API key in the app's Settings. This BYOK version does not read
 `GEMINI_API_KEY` or model settings from `.env.local`, and does not embed the key
 in the build. If port 3000 is busy, run `npm run dev -- --port 3001`.
 
-For an eligible Free key, open Settings, enter the key, select **Gemini 2.5 Flash**,
-and save. Check that **WEB SEARCH** is active, then upload an image and run analysis.
-If Maps returns a quota error for the same key, use WEB SEARCH. If Google rejects
-the model itself, check the project's model access in AI Studio; selecting another
-model may require billing for grounding. Free quotas can still run out.
+Choose and save a model in Settings before uploading an image for analysis. If
+Google rejects the selected model or grounding tool, check your project's model
+access, billing and grounding limits in AI Studio.
 
 To check the production build locally, run `npm run preview` after building.
 The HTML CSP supports plain HTTP on localhost, including WebKit-based browsers.
@@ -60,7 +58,7 @@ src/
   services/config.ts              settings, model list, local storage
   services/geo/
     types.ts                      GeoProvider interface and result types
-    directGeminiProvider.ts       Free tier: browser -> Gemini API
+    directGeminiProvider.ts       BYOK: browser -> Gemini API
     prompt.ts                     analysis prompt and chat instruction
     schema.ts                     zod validation of model output
     grounding.ts                  sources and queries from grounding metadata
@@ -76,8 +74,7 @@ scripts/eval/                     accuracy evaluation against a set of images
 export LOCUS_EVAL_API_KEY=...       # key with grounding access for the selected model
 npm run eval -- --data ../locus-eval --dry-run
 npm run eval -- --data ../locus-eval --model gemini-3.6-flash --tool maps --label baseline
-# Eligible Free projects:
-npm run eval -- --data ../locus-eval --model gemini-2.5-flash --tool search --label free-search
+npm run eval -- --data ../locus-eval --model gemini-2.5-flash-lite --tool search --label flash-lite-search
 ```
 
 Options: `--repeat <n>`, `--only e001,e004`, `--manifest <file>`; `npm run eval -- --help` lists them. Every request uses the key's model and grounding quotas and may be billed according to its tier; `--dry-run` shows the number of requests first. The run stops at errors that would repeat (invalid key, quota, unavailable model).

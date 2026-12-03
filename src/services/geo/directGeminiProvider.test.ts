@@ -104,42 +104,51 @@ describe('DirectGeminiProvider', () => {
     expect(generateContent).toHaveBeenCalledTimes(1);
   });
 
-  it('falls back to the default model when the chosen one is unavailable', async () => {
-    generateContent
-      .mockRejectedValueOnce(Object.assign(new Error('model not found'), { status: 404 }))
-      .mockResolvedValueOnce(answer(good));
-    const r = await provider('gemini-3.1-pro-preview').analyzeImage(input);
-    expect(generateContent.mock.calls[1][0].model).toBe('gemini-3.6-flash');
-    expect(r.modelFallbackFrom).toBe('gemini-3.1-pro-preview');
-  });
-
   it.each([
     ['model not found', 'MODEL_UNAVAILABLE'],
     ['This model is no longer available to new users.', 'MODEL_RETIRED'],
-  ])('does not switch the selected Free model to billing-only grounding: %s', async (message, code) => {
+  ])('keeps the selected model on failure: %s', async (message, code) => {
     generateContent.mockRejectedValueOnce(Object.assign(new Error(message), { status: 404 }));
-    await expect(provider('gemini-2.5-flash').analyzeImage({ ...input, groundingTool: 'search' }))
+    await expect(provider('gemini-3.1-pro-preview').analyzeImage({ ...input, groundingTool: 'search' }))
       .rejects.toMatchObject({ code });
     expect(generateContent).toHaveBeenCalledTimes(1);
-    expect(generateContent.mock.calls[0][0].model).toBe('gemini-2.5-flash');
+    expect(generateContent.mock.calls[0][0].model).toBe('gemini-3.1-pro-preview');
   });
 
-  it('uses the Free model with Search and preserves it for follow-up chat', async () => {
+  it.each(['', 'gemini-2.5-flash', 'models/gemini-2.5-flash'])('blocks analysis and chat before contacting Google for %j', async (modelName) => {
+    generateContent.mockResolvedValue(answer(good));
+    const result = { ...(await provider().analyzeImage(input)), model: 'gemini-2.5-flash' };
+    generateContentStream.mockClear();
+    generateContent.mockClear();
+    ctorArgs.length = 0;
+    const pending = provider(modelName);
+    await expect(pending.analyzeImage(input)).rejects.toMatchObject({ code: 'MODEL_SELECTION_REQUIRED' });
+    expect(() => pending.createChatSession(input, result)).toThrow('Choose a Gemini model in Settings');
+    expect(ctorArgs).toEqual([]);
+    expect(generateContentStream).not.toHaveBeenCalled();
+    expect(generateContent).not.toHaveBeenCalled();
+    expect(chatsCreate).not.toHaveBeenCalled();
+  });
+
+  it('sends Search with Flash-Lite and attributes the grounding sources', async () => {
     generateContent.mockResolvedValue(answer(good, {
       webSearchQueries: ['Tallinn town hall'],
       groundingChunks: [{ web: { uri: 'https://example.com/tallinn', title: 'Town hall' } }],
     }));
-    const p = provider('gemini-2.5-flash');
+    const p = provider('gemini-2.5-flash-lite');
     const result = await p.analyzeImage({ ...input, groundingTool: 'search' });
     expect(generateContent.mock.calls[0][0].config.tools).toEqual([{ googleSearch: {} }]);
     expect(result).toMatchObject({
-      model: 'gemini-2.5-flash', groundingTool: 'search', groundingQueries: ['Tallinn town hall'],
+      model: 'gemini-2.5-flash-lite', groundingTool: 'search', groundingQueries: ['Tallinn town hall'],
       sources: [{ uri: 'https://example.com/tallinn', type: 'web' }],
     });
     expect(result.modelFallbackFrom).toBeUndefined();
-    // Chat must stay on the result's model even after Settings switches to a paid model.
-    provider('gemini-3.8-flash').createChatSession(input, result);
-    expect(chatsCreate.mock.calls[0][0].model).toBe('gemini-2.5-flash');
+  });
+
+  it('rejects Maps with Flash-Lite before making an API request', async () => {
+    await expect(provider('gemini-2.5-flash-lite').analyzeImage(input))
+      .rejects.toMatchObject({ code: 'MODEL_TOOL_UNAVAILABLE' });
+    expect(generateContentStream).not.toHaveBeenCalled();
   });
 
   it('reports a grounding-only quota error when a plain request passes', async () => {
@@ -162,17 +171,6 @@ describe('DirectGeminiProvider', () => {
     generateContent.mockRejectedValue(Object.assign(new Error('API key not valid'), { status: 400 }));
     await expect(provider().analyzeImage(input)).rejects.toMatchObject({ code: 'AUTH' });
     expect(generateContent).toHaveBeenCalledTimes(1);
-  });
-
-  it('falls back to the default model when the chosen one is retired for new users', async () => {
-    generateContent
-      .mockRejectedValueOnce(
-        Object.assign(new Error('This model models/gemini-3.5-flash is no longer available to new users.'), { status: 404 }),
-      )
-      .mockResolvedValueOnce(answer(good));
-    const r = await provider('gemini-3.5-flash').analyzeImage(input);
-    expect(generateContent.mock.calls[1][0].model).toBe('gemini-3.6-flash');
-    expect(r.modelFallbackFrom).toBe('gemini-3.5-flash');
   });
 
   it('reports a retired default model clearly', async () => {
@@ -220,9 +218,9 @@ describe('DirectGeminiProvider', () => {
     expect(error.detail).toMatch(/^connection closed after \d+ s; the request may still have been processed and billed$/);
   });
 
-  it('chats with the configured model when a stored result names an unknown model', async () => {
+  it.each(['gemini-2.5-flash', 'gemini-3.8-flash', 'unknown'])('uses the configured chat model when history names %s', async (model) => {
     generateContent.mockResolvedValue(answer(good));
-    const result = { ...(await provider().analyzeImage(input)), model: 'unknown' };
+    const result = { ...(await provider().analyzeImage(input)), model };
     provider('gemini-3.5-flash').createChatSession({ base64Data: 'AAAA', mimeType: 'image/jpeg' }, result);
     expect(chatsCreate.mock.calls[0][0].model).toBe('gemini-3.5-flash');
   });

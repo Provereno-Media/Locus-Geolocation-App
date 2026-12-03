@@ -5,6 +5,8 @@ export type LocusErrorCode =
   | 'QUOTA'
   | 'GROUNDING_QUOTA'
   | 'REGION'
+  | 'MODEL_SELECTION_REQUIRED'
+  | 'MODEL_TOOL_UNAVAILABLE'
   | 'MODEL_UNAVAILABLE'
   | 'MODEL_RETIRED'
   | 'BLOCKED'
@@ -18,10 +20,12 @@ const MESSAGES: Record<LocusErrorCode, string> = {
   AUTH: 'Gemini rejected the API key. Check the key in Settings.',
   QUOTA: 'Gemini rate limit or quota exceeded. Try again later or use another key.',
   GROUNDING_QUOTA:
-    'Your key works, but Google refused Search/Maps grounding (quota exceeded). Check the selected model\'s limits in Google AI Studio. Gemini 3.x grounding requires billing. For a Free key with access to Gemini 2.5 Flash, select that model in Settings and try WEB SEARCH; its free grounding quota may also be exhausted.',
+    'Google refused Search/Maps grounding. Check your project billing and grounding limits in Google AI Studio.',
   REGION: 'Gemini API is not available in your region.',
+  MODEL_SELECTION_REQUIRED: 'Choose a Gemini model in Settings before making a request.',
+  MODEL_TOOL_UNAVAILABLE: 'Gemini 2.5 Flash-Lite uses WEB SEARCH in LOCUS. Choose WEB SEARCH or select a model for Google Maps.',
   MODEL_UNAVAILABLE: 'The selected model is not available for this key. Choose another model in Settings.',
-  MODEL_RETIRED: 'Google no longer offers this model to new users. Choose another model in Settings.',
+  MODEL_RETIRED: 'Google no longer offers this model for this project. Choose another model in Settings.',
   BLOCKED: 'Gemini returned no answer for this image (blocked or empty response).',
   PARSE: 'The model answered, but the result could not be read. Try again or switch the grounding mode.',
   NETWORK: 'The connection to Gemini API was lost. A proxy, VPN or firewall may be closing long requests.',

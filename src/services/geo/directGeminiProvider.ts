@@ -1,5 +1,5 @@
 import { GoogleGenAI, type GenerateContentResponse, type GroundingMetadata } from '@google/genai';
-import { DEFAULT_MODEL, FREE_MODEL, getConfig, hasValidKeyChars, isKnownModel, type LocusConfig } from '../config';
+import { getConfig, hasValidKeyChars, isRetiredModel, isSearchOnlyModel, type LocusConfig } from '../config';
 import { LocusError, mapGeminiError } from './errors';
 import { extractGrounding } from './grounding';
 import { buildChatSystemInstruction, buildGeolocationPrompt } from './prompt';
@@ -46,7 +46,7 @@ export function collectAnswer(chunks: GenerateContentResponse[]): CollectedAnswe
 }
 
 /**
- * Free tier (ADR-001): the browser calls Gemini directly with the user's own key.
+ * BYOK (ADR-001): the browser calls Gemini directly with the user's own key.
  * Images never pass through Provereno infrastructure.
  */
 export class DirectGeminiProvider implements GeoProvider {
@@ -59,23 +59,12 @@ export class DirectGeminiProvider implements GeoProvider {
 
   async analyzeImage(input: AnalyzeImageInput): Promise<GeolocationResult> {
     const { apiKey, modelName } = this.requireConfig();
+    if (isSearchOnlyModel(modelName) && input.groundingTool === 'maps') {
+      throw new LocusError('MODEL_TOOL_UNAVAILABLE');
+    }
     try {
       return await this.runAnalysis(apiKey, modelName, input);
     } catch (error) {
-      if (
-        error instanceof LocusError &&
-        (error.code === 'MODEL_UNAVAILABLE' || error.code === 'MODEL_RETIRED') &&
-        modelName !== DEFAULT_MODEL &&
-        // Keep an explicitly selected free model from switching to billing-only grounding.
-        modelName !== FREE_MODEL
-      ) {
-        try {
-          const result = await this.runAnalysis(apiKey, DEFAULT_MODEL, input);
-          return { ...result, modelFallbackFrom: modelName };
-        } catch (fallbackError) {
-          throw await this.explainQuota(apiKey, DEFAULT_MODEL, fallbackError);
-        }
-      }
       throw await this.explainQuota(apiKey, modelName, error);
     }
   }
@@ -96,9 +85,8 @@ export class DirectGeminiProvider implements GeoProvider {
 
   createChatSession(image: ImageInput, result: GeolocationResult): ChatSession {
     const { apiKey, modelName } = this.requireConfig();
-    // Results from old history may name a model that is unknown or withdrawn.
     const chat = this.getClient(apiKey).chats.create({
-      model: isKnownModel(result.model) ? result.model : modelName,
+      model: modelName,
       config: {
         systemInstruction: buildChatSystemInstruction(result),
         temperature: 0.3,
@@ -129,6 +117,7 @@ export class DirectGeminiProvider implements GeoProvider {
     const config = this.readConfig();
     if (!config.apiKey) throw new LocusError('NO_KEY');
     if (!hasValidKeyChars(config.apiKey)) throw new LocusError('BAD_KEY');
+    if (!config.modelName || isRetiredModel(config.modelName)) throw new LocusError('MODEL_SELECTION_REQUIRED');
     return config;
   }
 

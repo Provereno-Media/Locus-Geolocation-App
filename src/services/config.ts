@@ -6,16 +6,11 @@ export interface ModelOption {
   preview?: boolean;
 }
 
-/**
- * Models offered in Settings. All support Grounding with Google Maps and Google Search.
- * Gemini 3.x grounding requires billing. Gemini 2.5 Flash has free grounding quotas
- * for eligible existing projects; Google restricts access for new projects.
- * Saved choices outside this list fall back to DEFAULT_MODEL.
- */
-export const FREE_MODEL = 'gemini-2.5-flash';
+const SEARCH_ONLY_MODEL = 'gemini-2.5-flash-lite';
 
+/** Models offered in Settings. The Gemini 3 models require billing for grounding. */
 export const MODEL_OPTIONS: readonly ModelOption[] = [
-  { id: FREE_MODEL, label: 'Gemini 2.5 Flash (Free, eligible existing projects)' },
+  { id: SEARCH_ONLY_MODEL, label: 'Gemini 2.5 Flash-Lite (Web Search, eligible projects)' },
   { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (recommended with billing)' },
   { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
   { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash' },
@@ -24,13 +19,9 @@ export const MODEL_OPTIONS: readonly ModelOption[] = [
 
 export const DEFAULT_MODEL = 'gemini-3.6-flash';
 
-/** Search is the tested free-tier path; Maps quotas may differ for the same key. */
-export function defaultGroundingForModel(modelName: string): GroundingTool {
-  return modelName === FREE_MODEL ? 'search' : 'maps';
-}
-
 export interface LocusConfig {
   apiKey: string;
+  /** Empty when the saved model was retired and the user needs to choose again. */
   modelName: string;
   /** true: key kept in localStorage across sessions; false: only in this tab's sessionStorage. */
   rememberKey: boolean;
@@ -63,6 +54,19 @@ export function isKnownModel(id: string): boolean {
   return MODEL_OPTIONS.some((m) => m.id === id);
 }
 
+export function isRetiredModel(id: string): boolean {
+  // Google now redirects these requests under the replacement model's pricing.
+  return id.replace(/^models\//, '') === 'gemini-2.5-flash';
+}
+
+export function isSearchOnlyModel(id: string): boolean {
+  return id.replace(/^models\//, '') === SEARCH_ONLY_MODEL;
+}
+
+export function defaultGroundingForModel(id: string): GroundingTool {
+  return isSearchOnlyModel(id) ? 'search' : 'maps';
+}
+
 function readSessionKey(): string {
   try {
     return sessionStorage.getItem(SESSION_KEY) ?? '';
@@ -77,12 +81,16 @@ export function getConfig(): LocusConfig {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LocusConfig>;
       const rememberKey = parsed.rememberKey !== false;
+      const savedModel = typeof parsed.modelName === 'string' ? parsed.modelName : DEFAULT_MODEL;
+      let modelName = DEFAULT_MODEL;
+      if (savedModel === '' || isRetiredModel(savedModel)) {
+        modelName = '';
+      } else if (isKnownModel(savedModel)) {
+        modelName = savedModel;
+      }
       return {
         apiKey: normalizeApiKey(rememberKey ? (typeof parsed.apiKey === 'string' ? parsed.apiKey : '') : readSessionKey()),
-        modelName:
-          typeof parsed.modelName === 'string' && isKnownModel(parsed.modelName)
-            ? parsed.modelName
-            : DEFAULT_MODEL,
+        modelName,
         rememberKey,
       };
     }

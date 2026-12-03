@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { DEFAULT_MODEL, hasValidKeyChars, normalizeApiKey } from '../../src/services/config';
+import { DEFAULT_MODEL, hasValidKeyChars, isRetiredModel, isSearchOnlyModel, normalizeApiKey } from '../../src/services/config';
 import { DirectGeminiProvider } from '../../src/services/geo/directGeminiProvider';
 import { LocusError } from '../../src/services/geo/errors';
 import { buildGeolocationPrompt } from '../../src/services/geo/prompt';
@@ -77,11 +77,20 @@ async function main(): Promise<number> {
     return 0;
   }
 
+  if (isRetiredModel(values.model)) {
+    console.error('Gemini 2.5 Flash was retired. Pass an available model explicitly with --model.');
+    return 2;
+  }
+
   const dataDir = values.data ?? process.env.LOCUS_EVAL_DIR;
   const tool = values.tool;
   const repeat = Number(values.repeat);
   if (!dataDir || (tool !== 'maps' && tool !== 'search') || !Number.isInteger(repeat) || repeat < 1) {
     console.error(USAGE);
+    return 2;
+  }
+  if (isSearchOnlyModel(values.model) && tool === 'maps') {
+    console.error('Gemini 2.5 Flash-Lite uses --tool search in LOCUS.');
     return 2;
   }
 
@@ -104,7 +113,7 @@ async function main(): Promise<number> {
 
   const apiKey = normalizeApiKey(process.env.LOCUS_EVAL_API_KEY ?? '');
   if (!apiKey || !hasValidKeyChars(apiKey)) {
-    console.error('Set LOCUS_EVAL_API_KEY to a Gemini API key. Gemini 3.x grounding requires billing; eligible Free projects can use --model gemini-2.5-flash --tool search.');
+    console.error('Set LOCUS_EVAL_API_KEY to a Gemini API key with access to the selected model and grounding tool.');
     return 2;
   }
 

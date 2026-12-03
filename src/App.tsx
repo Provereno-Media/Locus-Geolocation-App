@@ -48,9 +48,10 @@ import {
   clearLocalData,
   DEFAULT_CONFIG,
   defaultGroundingForModel,
-  FREE_MODEL,
   getConfig,
   hasValidKeyChars,
+  isKnownModel,
+  isSearchOnlyModel,
   normalizeApiKey,
   MODEL_OPTIONS,
   saveConfig,
@@ -204,6 +205,8 @@ export default function App() {
 
   // Config Management
   const [config, setConfig] = useState<LocusConfig>(() => getConfig());
+  const needsModel = !config.modelName;
+  const searchOnly = isSearchOnlyModel(config.modelName);
   const [groundingTool, setGroundingTool] = useState<GroundingTool>(() => defaultGroundingForModel(config.modelName));
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState(config.apiKey);
@@ -253,11 +256,12 @@ export default function App() {
   }, [result]);
 
   useEffect(() => {
-    if (result && image && config.apiKey) {
+    if (result && image && config.apiKey && config.modelName) {
       try {
         setChatSession(getGeoProvider().createChatSession({ base64Data: image.split(',')[1], mimeType: mimeTypeOf(image) }, result));
         setMessages([{ role: 'model', text: CHAT_INTRO }]);
       } catch (e) {
+        setChatSession(null);
         console.error('Chat session creation failed:', e);
         setError(errorMessage(e));
         setErrorNeedsKey(isKeyRelated(e));
@@ -266,7 +270,7 @@ export default function App() {
       setChatSession(null);
       setMessages([]);
     }
-  }, [result, image, config.apiKey]);
+  }, [result, image, config.apiKey, config.modelName]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -275,7 +279,7 @@ export default function App() {
   const handleSendMessage = async (e?: React.FormEvent, overrideText?: string) => {
     e?.preventDefault();
     const userText = (overrideText || chatInput).trim();
-    if (!userText || !chatSession || isChatting) return;
+    if (!userText || !config.modelName || !chatSession || isChatting) return;
 
     setChatInput('');
     setMessages(prev => [...prev, { role: 'user', text: userText }]);
@@ -320,7 +324,7 @@ export default function App() {
   } as any);
 
   const handleAnalyze = async () => {
-    if (!config.apiKey) {
+    if (!config.apiKey || needsModel) {
       openSettings();
       return;
     }
@@ -549,13 +553,13 @@ export default function App() {
           </button>
 
           {/* Main Action Button */}
-          {!config.apiKey ? (
+          {!config.apiKey || needsModel ? (
             <button 
               onClick={openSettings}
               className="px-3 md:px-5 py-1.5 rounded-full text-xs font-semibold uppercase tracking-wider whitespace-nowrap transition-all border border-amber-500/50 text-amber-500 hover:bg-amber-500/10 flex items-center gap-1.5 shadow-[0_0_15px_rgba(245,158,11,0.1)] hover:shadow-[0_0_20px_rgba(245,158,11,0.2)] animate-pulse"
             >
               <Key className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Configure</span> API Key
+              {needsModel ? 'Choose Gemini Model' : <><span className="hidden sm:inline">Configure</span> API Key</>}
             </button>
           ) : (
             <>
@@ -747,7 +751,10 @@ export default function App() {
                       </p>
                       {result && !isChatOpen && (
                         <button 
-                          onClick={() => setIsChatOpen(true)}
+                          onClick={() => {
+                            if (needsModel) openSettings();
+                            else setIsChatOpen(true);
+                          }}
                           className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-cyan-600 hover:bg-cyan-500 rounded text-[10px] font-bold text-white tracking-widest transition-colors"
                         >
                           <MessageSquare className="w-3 h-3" /> OPEN ANALYSIS CHAT
@@ -987,7 +994,7 @@ export default function App() {
 
           <div className="mt-auto p-4 border-t border-white/5 bg-black/20">
             <div className="text-[10px] text-gray-600 font-mono uppercase leading-relaxed">
-              MODEL: {result?.model ?? config.modelName}<br/>
+              MODEL: {result?.model ?? (config.modelName || 'selection required')}<br/>
               STATUS: {isAnalyzing ? 'ANALYZING' : 'IDLE'}
               {result?.modelFallbackFrom && (<><br/><span className="text-amber-600">{result.modelFallbackFrom} unavailable, used {result.model}</span></>)}
             </div>
@@ -1086,8 +1093,9 @@ export default function App() {
                         </button>
                         <button 
                          onClick={() => setGroundingTool('maps')}
-                         disabled={isAnalyzing}
-                         className={`px-2 py-0.5 rounded text-[9px] font-bold border transition-all ${groundingTool === 'maps' ? 'bg-cyan-600/20 border-cyan-500/40 text-cyan-400' : 'bg-white/5 border-white/10 text-gray-700 hover:text-gray-400'}`}
+                         disabled={isAnalyzing || searchOnly}
+                         title={searchOnly ? 'Gemini 2.5 Flash-Lite uses WEB SEARCH' : undefined}
+                         className={`px-2 py-0.5 rounded text-[9px] font-bold border transition-all disabled:opacity-50 disabled:cursor-not-allowed ${groundingTool === 'maps' ? 'bg-cyan-600/20 border-cyan-500/40 text-cyan-400' : 'bg-white/5 border-white/10 text-gray-700 hover:text-gray-400'}`}
                         >
                           GOOGLE MAPS
                         </button>
@@ -1344,7 +1352,7 @@ export default function App() {
                  </button>
               </form>
               <div className="mt-2 text-[8px] font-mono text-gray-600 text-center uppercase tracking-widest">
-                 Model: {result.model} · answers need independent verification
+                 Model: {config.modelName} · answers need independent verification
               </div>
             </div>
           </aside>
@@ -1402,9 +1410,9 @@ export default function App() {
                     On Google's free tier, submitted images may be used to improve Google products and may be seen by human reviewers. Do not upload sensitive or unpublished material with a free-tier key.
                   </p>
                   <p className="text-cyan-300/90">
-                    {selectedModel === FREE_MODEL
-                      ? 'Gemini 2.5 Flash supports free grounding quotas on eligible existing Google AI Studio projects. Google restricts access for new projects. WEB SEARCH is selected by default for this model; Maps may have different quotas.'
-                      : 'Google Search and Maps grounding with Gemini 3.x requires a project with billing enabled. If you have a Free key with access to Gemini 2.5 Flash, select it below and use WEB SEARCH. Model and grounding usage have separate limits and pricing.'}
+                    {isSearchOnlyModel(selectedModel)
+                      ? 'Gemini 2.5 Flash-Lite uses WEB SEARCH. Google offers a free grounding quota for eligible projects with prior Gemini 2.5 usage.'
+                      : 'Google Search and Maps grounding with Gemini 3 models requires a Google project with billing enabled. Model and grounding usage have separate limits and pricing.'}
                   </p>
                   <a 
                     href="https://aistudio.google.com/app/apikey" 
@@ -1477,14 +1485,22 @@ export default function App() {
                   </div>
 
                   <div className="space-y-2">
-                    <label className="text-[10px] font-mono font-bold uppercase tracking-widest text-gray-500 block">
+                    <label htmlFor="active-model" className="text-[10px] font-mono font-bold uppercase tracking-widest text-gray-500 block">
                       Active Model
                     </label>
+                    {needsModel && (
+                      <p id="model-selection-notice" className="text-[11px] text-amber-400">
+                        Gemini 2.5 Flash was retired. Choose and save a model to resume analysis and chat.
+                      </p>
+                    )}
                     <select 
+                      id="active-model"
+                      aria-describedby={needsModel ? 'model-selection-notice' : undefined}
                       value={selectedModel}
                       onChange={e => setSelectedModel(e.target.value)}
                       className="w-full bg-[#111] border border-white/10 focus:border-cyan-500/50 rounded px-3 py-2.5 text-xs font-mono text-gray-300 focus:outline-none transition-all"
                     >
+                      <option value="" disabled>Choose a Gemini model</option>
                       {MODEL_OPTIONS.map((m) => (
                         <option key={m.id} value={m.id}>{m.label}</option>
                       ))}
@@ -1523,6 +1539,7 @@ export default function App() {
                   </button>
                   <button 
                     type="button"
+                    disabled={!isKnownModel(selectedModel)}
                     onClick={() => {
                       const cleanKey = normalizeApiKey(apiKeyInput);
                       if (cleanKey && !hasValidKeyChars(cleanKey)) {
@@ -1546,7 +1563,7 @@ export default function App() {
                       setConfig(savedConfig);
                       setIsSettingsOpen(false);
                     }}
-                    className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white border border-cyan-400/30 rounded text-[10px] font-mono uppercase tracking-wider font-bold transition-all shadow-[0_0_15px_rgba(8,145,178,0.2)]"
+                    className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white border border-cyan-400/30 rounded text-[10px] font-mono uppercase tracking-wider font-bold transition-all shadow-[0_0_15px_rgba(8,145,178,0.2)] disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     Save Configuration
                   </button>

@@ -1,5 +1,5 @@
 export type AnalysisMode = 'visual' | 'satellite' | 'flora';
-export type GroundingTool = 'search' | 'maps';
+export type GroundingTool = 'none' | 'search' | 'maps';
 
 export interface Coordinates {
   lat: number;
@@ -57,6 +57,7 @@ export interface ChatSession {
  */
 export interface GeoProvider {
   readonly id: string;
+  checkModelAccess(apiKey: string, modelName: string): Promise<void>;
   analyzeImage(input: AnalyzeImageInput): Promise<GeolocationResult>;
   createChatSession(image: ImageInput, result: GeolocationResult): ChatSession;
 }

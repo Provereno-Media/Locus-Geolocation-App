@@ -100,6 +100,18 @@ describe('summarize', () => {
     expect(s.groundingQueriesTotal).toBe(8);
   });
 
+  it('measures source coverage over successful Search and Maps responses only', () => {
+    const run = summarize([
+      scoreAttempt(item(), 1, 2000, { result: result({ groundingTool: 'none' }) }),
+      scoreAttempt(item(), 2, 2000, { result: result({ groundingTool: 'search' }) }),
+      scoreAttempt(item(), 3, 2000, { result: result({ sources: [
+        { uri: 'https://maps.google.com/?cid=1', title: 'Town Hall', type: 'maps' },
+      ] }) }),
+      scoreAttempt(item(), 4, 2000, { error: 'GROUNDING_QUOTA' }),
+    ]);
+    expect(run.sourceRate).toBe(0.5);
+  });
+
   it('handles an empty run', () => {
     expect(summarize([])).toMatchObject({ attempts: 0, withinRadius: null, brier: null, medianDistanceKm: null });
   });

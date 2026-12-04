@@ -1,5 +1,5 @@
 import { GoogleGenAI, type GenerateContentResponse, type GroundingMetadata } from '@google/genai';
-import { DEFAULT_MODEL, FREE_MODEL, getConfig, hasValidKeyChars, isKnownModel, type LocusConfig } from '../config';
+import { getConfig, groundingToolsForModel, hasValidKeyChars, isRetiredModel, normalizeApiKey, type LocusConfig } from '../config';
 import { LocusError, mapGeminiError } from './errors';
 import { extractGrounding } from './grounding';
 import { buildChatSystemInstruction, buildGeolocationPrompt } from './prompt';
@@ -12,15 +12,13 @@ import type {
   ImageInput,
 } from './types';
 
-const MAX_PARSE_ATTEMPTS = 2;
-
 type ProviderConfig = Pick<LocusConfig, 'apiKey' | 'modelName'>;
 
 /** What runAnalysis needs from a (possibly streamed) model answer. */
 interface CollectedAnswer {
   text: string;
   finishReason?: string;
-  groundingMetadata?: GroundingMetadata;
+  groundingMetadata: GroundingMetadata[];
 }
 
 /**
@@ -30,7 +28,7 @@ interface CollectedAnswer {
 export function collectAnswer(chunks: GenerateContentResponse[]): CollectedAnswer {
   let text = '';
   let finishReason: string | undefined;
-  let groundingMetadata: GroundingMetadata | undefined;
+  const groundingMetadata: GroundingMetadata[] = [];
   for (const chunk of chunks) {
     const candidate = chunk.candidates?.[0];
     const parts = candidate?.content?.parts;
@@ -40,13 +38,13 @@ export function collectAnswer(chunks: GenerateContentResponse[]): CollectedAnswe
       text += chunk.text;
     }
     if (candidate?.finishReason) finishReason = candidate.finishReason;
-    if (candidate?.groundingMetadata) groundingMetadata = candidate.groundingMetadata;
+    if (candidate?.groundingMetadata) groundingMetadata.push(candidate.groundingMetadata);
   }
   return { text, finishReason, groundingMetadata };
 }
 
 /**
- * Free tier (ADR-001): the browser calls Gemini directly with the user's own key.
+ * BYOK (ADR-001): the browser calls Gemini directly with the user's own key.
  * Images never pass through Provereno infrastructure.
  */
 export class DirectGeminiProvider implements GeoProvider {
@@ -57,48 +55,30 @@ export class DirectGeminiProvider implements GeoProvider {
 
   constructor(private readonly readConfig: () => ProviderConfig = getConfig) {}
 
-  async analyzeImage(input: AnalyzeImageInput): Promise<GeolocationResult> {
-    const { apiKey, modelName } = this.requireConfig();
+  async checkModelAccess(rawKey: string, modelName: string): Promise<void> {
+    const { apiKey } = this.validateConfig({ apiKey: normalizeApiKey(rawKey), modelName });
     try {
-      return await this.runAnalysis(apiKey, modelName, input);
-    } catch (error) {
-      if (
-        error instanceof LocusError &&
-        (error.code === 'MODEL_UNAVAILABLE' || error.code === 'MODEL_RETIRED') &&
-        modelName !== DEFAULT_MODEL &&
-        // Keep an explicitly selected free model from switching to billing-only grounding.
-        modelName !== FREE_MODEL
-      ) {
-        try {
-          const result = await this.runAnalysis(apiKey, DEFAULT_MODEL, input);
-          return { ...result, modelFallbackFrom: modelName };
-        } catch (fallbackError) {
-          throw await this.explainQuota(apiKey, DEFAULT_MODEL, fallbackError);
-        }
+      const model = await new GoogleGenAI({ apiKey }).models.get({ model: modelName, config: { httpOptions: { timeout: 10_000 } } });
+      if (model.supportedActions && !model.supportedActions.includes('generateContent')) {
+        throw new LocusError('MODEL_UNAVAILABLE');
       }
-      throw await this.explainQuota(apiKey, modelName, error);
+    } catch (error) {
+      throw mapGeminiError(error);
     }
   }
 
-  /**
-   * Some keys (seen with free-tier keys) get 429 only for requests with Search/Maps
-   * grounding, while plain requests pass. One plain request tells the two cases apart.
-   */
-  private async explainQuota(apiKey: string, model: string, error: unknown): Promise<unknown> {
-    if (!(error instanceof LocusError) || error.code !== 'QUOTA') return error;
-    try {
-      await this.getClient(apiKey).models.generateContent({ model, contents: 'ping' });
-    } catch {
-      return error;
+  async analyzeImage(input: AnalyzeImageInput): Promise<GeolocationResult> {
+    const { apiKey, modelName } = this.requireConfig();
+    if (!groundingToolsForModel(modelName).includes(input.groundingTool)) {
+      throw new LocusError('MODEL_TOOL_UNAVAILABLE');
     }
-    return new LocusError('GROUNDING_QUOTA', error.detail);
+    return this.runAnalysis(apiKey, modelName, input);
   }
 
   createChatSession(image: ImageInput, result: GeolocationResult): ChatSession {
     const { apiKey, modelName } = this.requireConfig();
-    // Results from old history may name a model that is unknown or withdrawn.
     const chat = this.getClient(apiKey).chats.create({
-      model: isKnownModel(result.model) ? result.model : modelName,
+      model: modelName,
       config: {
         systemInstruction: buildChatSystemInstruction(result),
         temperature: 0.3,
@@ -118,7 +98,6 @@ export class DirectGeminiProvider implements GeoProvider {
           imageSent = true;
           return response.text ?? '';
         } catch (error) {
-          console.error('Gemini chat request failed', error);
           throw mapGeminiError(error);
         }
       },
@@ -126,9 +105,13 @@ export class DirectGeminiProvider implements GeoProvider {
   }
 
   private requireConfig(): ProviderConfig {
-    const config = this.readConfig();
+    return this.validateConfig(this.readConfig());
+  }
+
+  private validateConfig(config: ProviderConfig): ProviderConfig {
     if (!config.apiKey) throw new LocusError('NO_KEY');
     if (!hasValidKeyChars(config.apiKey)) throw new LocusError('BAD_KEY');
+    if (!config.modelName || isRetiredModel(config.modelName)) throw new LocusError('MODEL_SELECTION_REQUIRED');
     return config;
   }
 
@@ -145,36 +128,27 @@ export class DirectGeminiProvider implements GeoProvider {
     model: string,
     input: AnalyzeImageInput,
   ): Promise<GeolocationResult> {
-    let lastError = '';
-
-    for (let attempt = 0; attempt < MAX_PARSE_ATTEMPTS; attempt++) {
-      const { text, finishReason, groundingMetadata } = await this.generate(apiKey, model, input);
-
-      if (!text.trim()) {
-        throw new LocusError('BLOCKED', `finishReason=${finishReason ?? 'none'}`);
-      }
-
-      const parsed = parseModelGeolocation(text);
-      if (parsed.ok) {
-        const grounding = extractGrounding(groundingMetadata);
-        const { searchQueriesExecuted, ...data } = parsed.data;
-        return {
-          ...data,
-          modelReportedQueries: searchQueriesExecuted,
-          groundingQueries: grounding.groundingQueries,
-          sources: grounding.sources,
-          searchEntryPointHtml: grounding.searchEntryPointHtml,
-          model,
-          mode: input.mode,
-          groundingTool: input.groundingTool,
-          analyzedAt: new Date().toISOString(),
-        };
-      }
-      lastError = parsed.error;
-      console.warn(`Geolocation response could not be parsed (attempt ${attempt + 1})`, parsed.error);
+    const { text, finishReason, groundingMetadata } = await this.generate(apiKey, model, input);
+    if (!text.trim()) {
+      throw new LocusError('BLOCKED', `finishReason=${finishReason ?? 'none'}`);
     }
 
-    throw new LocusError('PARSE', lastError);
+    const parsed = parseModelGeolocation(text);
+    if (!parsed.ok) throw new LocusError('PARSE', parsed.error);
+
+    const grounding = extractGrounding(input.groundingTool === 'none' ? [] : groundingMetadata);
+    const { searchQueriesExecuted, ...data } = parsed.data;
+    return {
+      ...data,
+      modelReportedQueries: input.groundingTool === 'none' ? [] : searchQueriesExecuted,
+      groundingQueries: grounding.groundingQueries,
+      sources: grounding.sources,
+      searchEntryPointHtml: grounding.searchEntryPointHtml,
+      model,
+      mode: input.mode,
+      groundingTool: input.groundingTool,
+      analyzedAt: new Date().toISOString(),
+    };
   }
 
   private async generate(
@@ -202,7 +176,9 @@ export class DirectGeminiProvider implements GeoProvider {
           // A3: JSON mode (responseMimeType) together with Google Maps grounding is not
           // documented as supported. We rely on the prompt plus tolerant parsing and
           // schema validation instead. Re-evaluate after a live test with a real key.
-          tools: [input.groundingTool === 'maps' ? { googleMaps: {} } : { googleSearch: {} }],
+          ...(input.groundingTool !== 'none' && {
+            tools: [input.groundingTool === 'maps' ? { googleMaps: {} } : { googleSearch: {} }],
+          }),
           thinkingConfig: { includeThoughts: true },
         },
       });
@@ -211,8 +187,7 @@ export class DirectGeminiProvider implements GeoProvider {
       return collectAnswer(chunks);
     } catch (error) {
       const seconds = Math.round((Date.now() - startedAt) / 1000);
-      console.error(`Gemini request failed after ${seconds} s`, error);
-      const mapped = mapGeminiError(error);
+      const mapped = mapGeminiError(error, input.groundingTool !== 'none');
       if (mapped.code === 'NETWORK') {
         throw new LocusError('NETWORK', `connection closed after ${seconds} s; the request may still have been processed and billed`);
       }

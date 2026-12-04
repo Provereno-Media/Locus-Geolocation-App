@@ -47,16 +47,19 @@ import {
 import {
   clearLocalData,
   DEFAULT_CONFIG,
-  defaultGroundingForModel,
-  FREE_MODEL,
+  DEFAULT_GROUNDING,
+  GROUNDING_LABELS,
+  groundingToolsForModel,
   getConfig,
   hasValidKeyChars,
+  isKnownModel,
   normalizeApiKey,
   MODEL_OPTIONS,
   saveConfig,
   type LocusConfig,
 } from './services/config';
 import { formatDecimalPair, formatLatitude, formatLongitude } from './lib/coords';
+import { GROUNDING_STATUS_LABELS, groundingStatus } from './services/geo/grounding';
 import { SearchEntryPointFrame } from './components/SearchEntryPointFrame';
 import {
   buildHistoryExport,
@@ -106,7 +109,7 @@ function mimeTypeOf(dataUrl: string): string {
 function isKeyRelated(err: unknown): boolean {
   return (
     err instanceof LocusError &&
-    (err.code === 'AUTH' || err.code === 'BAD_KEY' || err.code === 'QUOTA' || err.code === 'GROUNDING_QUOTA' || err.code === 'MODEL_UNAVAILABLE' || err.code === 'MODEL_RETIRED')
+    (['AUTH', 'BAD_KEY', 'KEY_RESTRICTED', 'PERMISSION', 'QUOTA', 'GROUNDING_QUOTA', 'GROUNDING_UNAVAILABLE', 'MODEL_UNAVAILABLE', 'MODEL_RETIRED'].includes(err.code))
   );
 }
 
@@ -117,7 +120,7 @@ function keyHint(key: string): string {
 
 function errorMessage(err: unknown): string {
   if (err instanceof LocusError) {
-    const showDetail = (err.code === 'UNKNOWN' || err.code === 'PARSE' || err.code === 'NETWORK') && err.detail;
+    const showDetail = err.code === 'NETWORK' && err.detail;
     return showDetail ? `${err.message} (${err.detail!.slice(0, 300)})` : err.message;
   }
   return err instanceof Error ? err.message : 'Analysis failed. Please try again.';
@@ -183,6 +186,7 @@ export default function App() {
   const [result, setResult] = useState<GeolocationResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [errorNeedsKey, setErrorNeedsKey] = useState(false);
+  const [canRetryWithoutSearch, setCanRetryWithoutSearch] = useState(false);
   const [mapCenter, setMapCenter] = useState<[number, number]>([0, 0]);
   const [mapZoom, setMapZoom] = useState(13);
   const [tempMarker, setTempMarker] = useState<[number, number] | null>(null);
@@ -204,20 +208,50 @@ export default function App() {
 
   // Config Management
   const [config, setConfig] = useState<LocusConfig>(() => getConfig());
-  const [groundingTool, setGroundingTool] = useState<GroundingTool>(() => defaultGroundingForModel(config.modelName));
+  const needsModel = !config.modelName;
+  const { groundingTool } = config;
+  const groundingTools = groundingToolsForModel(config.modelName);
+  const setGroundingTool = (tool: GroundingTool) => {
+    const updated = { ...config, groundingTool: tool };
+    if (saveConfig(updated)) setConfig(updated);
+    else setError('Could not save the search mode. Browser storage is unavailable.');
+  };
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState(config.apiKey);
   const [selectedModel, setSelectedModel] = useState(config.modelName);
+  const [selectedGrounding, setSelectedGrounding] = useState(groundingTool);
   const [rememberKeyInput, setRememberKeyInput] = useState(config.rememberKey);
   const [showKey, setShowKey] = useState(false);
   const [keyInputError, setKeyInputError] = useState<string | null>(null);
+  const [modelCheck, setModelCheck] = useState<{ pending?: boolean; message?: string; error?: boolean }>({});
+  const modelCheckId = useRef(0);
+
+  const resetModelCheck = () => {
+    modelCheckId.current++;
+    setModelCheck({});
+  };
+
+  const checkModel = async () => {
+    const id = ++modelCheckId.current;
+    setModelCheck({ pending: true });
+    try {
+      await getGeoProvider().checkModelAccess(normalizeApiKey(apiKeyInput), selectedModel);
+      if (id === modelCheckId.current) {
+        setModelCheck({ message: 'The Gemini API returned this model for the key. Search and Maps access is checked when you run an analysis.' });
+      }
+    } catch (err) {
+      if (id === modelCheckId.current) setModelCheck({ message: errorMessage(err), error: true });
+    }
+  };
 
   const openSettings = () => {
     setApiKeyInput(config.apiKey);
     setSelectedModel(config.modelName);
+    setSelectedGrounding(groundingTool);
     setRememberKeyInput(config.rememberKey);
     setShowKey(false);
     setKeyInputError(null);
+    resetModelCheck();
     setIsSettingsOpen(true);
   };
 
@@ -253,11 +287,12 @@ export default function App() {
   }, [result]);
 
   useEffect(() => {
-    if (result && image && config.apiKey) {
+    if (result && image && config.apiKey && config.modelName) {
       try {
         setChatSession(getGeoProvider().createChatSession({ base64Data: image.split(',')[1], mimeType: mimeTypeOf(image) }, result));
         setMessages([{ role: 'model', text: CHAT_INTRO }]);
       } catch (e) {
+        setChatSession(null);
         console.error('Chat session creation failed:', e);
         setError(errorMessage(e));
         setErrorNeedsKey(isKeyRelated(e));
@@ -266,7 +301,7 @@ export default function App() {
       setChatSession(null);
       setMessages([]);
     }
-  }, [result, image, config.apiKey]);
+  }, [result, image, config.apiKey, config.modelName]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -275,7 +310,7 @@ export default function App() {
   const handleSendMessage = async (e?: React.FormEvent, overrideText?: string) => {
     e?.preventDefault();
     const userText = (overrideText || chatInput).trim();
-    if (!userText || !chatSession || isChatting) return;
+    if (!userText || !config.modelName || !chatSession || isChatting) return;
 
     setChatInput('');
     setMessages(prev => [...prev, { role: 'user', text: userText }]);
@@ -319,21 +354,22 @@ export default function App() {
     disabled: !config.apiKey || isAnalyzing,
   } as any);
 
-  const handleAnalyze = async () => {
-    if (!config.apiKey) {
+  const handleAnalyze = async (tool = groundingTool) => {
+    if (!config.apiKey || needsModel) {
       openSettings();
       return;
     }
-    if (!image) return;
+    if (!image || isAnalyzing) return;
     const requestImage = image;
     setIsAnalyzing(true);
     setError(null);
+    setCanRetryWithoutSearch(false);
     try {
       const res = await getGeoProvider().analyzeImage({
         base64Data: image.split(',')[1],
         mimeType: file?.type || mimeTypeOf(image),
         mode: analysisMode,
-        groundingTool,
+        groundingTool: tool,
       });
       // The user may have replaced or cleared the image while the request was running.
       if (currentImageRef.current !== requestImage) return;
@@ -352,11 +388,16 @@ export default function App() {
       if (currentImageRef.current === requestImage) {
         setError(errorMessage(err));
         setErrorNeedsKey(isKeyRelated(err));
+        setCanRetryWithoutSearch(tool !== 'none' && err instanceof LocusError &&
+          ['QUOTA', 'GROUNDING_QUOTA', 'GROUNDING_UNAVAILABLE', 'MODEL_TOOL_UNAVAILABLE'].includes(err.code));
       }
     } finally {
       setIsAnalyzing(false);
     }
   };
+
+  const currentResultMatchesSelection = result?.model === config.modelName &&
+    result.mode === analysisMode && result.groundingTool === groundingTool;
 
   const loadHistoryItem = (item: HistoryItem) => {
     setImage(item.image);
@@ -549,13 +590,13 @@ export default function App() {
           </button>
 
           {/* Main Action Button */}
-          {!config.apiKey ? (
+          {!config.apiKey || needsModel ? (
             <button 
               onClick={openSettings}
               className="px-3 md:px-5 py-1.5 rounded-full text-xs font-semibold uppercase tracking-wider whitespace-nowrap transition-all border border-amber-500/50 text-amber-500 hover:bg-amber-500/10 flex items-center gap-1.5 shadow-[0_0_15px_rgba(245,158,11,0.1)] hover:shadow-[0_0_20px_rgba(245,158,11,0.2)] animate-pulse"
             >
               <Key className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Configure</span> API Key
+              {needsModel ? 'Choose Gemini Model' : <><span className="hidden sm:inline">Configure</span> API Key</>}
             </button>
           ) : (
             <>
@@ -572,11 +613,11 @@ export default function App() {
               </button>
             )}
             <button 
-              disabled={!image || isAnalyzing || !!result}
-              onClick={handleAnalyze}
+              disabled={!image || isAnalyzing || currentResultMatchesSelection}
+              onClick={() => void handleAnalyze()}
               className={`
                 px-4 md:px-6 py-1.5 rounded-full text-xs md:text-sm font-medium whitespace-nowrap transition-all
-                ${image && !result && !isAnalyzing 
+                ${image && !currentResultMatchesSelection && !isAnalyzing
                   ? 'bg-cyan-600 hover:bg-cyan-500 text-white shadow-[0_0_15px_rgba(8,145,178,0.3)]' 
                   : 'bg-white/5 text-gray-500 border border-white/10 cursor-not-allowed'}
               `}
@@ -745,9 +786,15 @@ export default function App() {
                       <p className="text-xs text-gray-400 leading-relaxed italic">
                         {result ? result.description : 'Connect a visual source to begin geolocation heuristics analysis.'}
                       </p>
+                      {result && (
+                        <p className="text-[11px] font-medium text-amber-300">{GROUNDING_STATUS_LABELS[groundingStatus(result)]}</p>
+                      )}
                       {result && !isChatOpen && (
                         <button 
-                          onClick={() => setIsChatOpen(true)}
+                          onClick={() => {
+                            if (needsModel) openSettings();
+                            else setIsChatOpen(true);
+                          }}
                           className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-cyan-600 hover:bg-cyan-500 rounded text-[10px] font-bold text-white tracking-widest transition-colors"
                         >
                           <MessageSquare className="w-3 h-3" /> OPEN ANALYSIS CHAT
@@ -756,6 +803,39 @@ export default function App() {
                     </div>
                   </section>
 
+                  {/* Verification Sources */}
+                  {result?.sources && result.sources.length > 0 && (
+                    <section className="space-y-3">
+                      <h3 className="text-[10px] uppercase tracking-widest text-gray-500 font-bold">Sources returned by Google</h3>
+                      <div className="space-y-2">
+                        {result.sources.map((source, i) => (
+                          <a
+                            key={i}
+                            href={source.uri}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => handleSourceClick(source, e)}
+                            className={`flex items-center justify-between p-3 rounded bg-white/2 border transition-all cursor-pointer group ${source.type === 'maps' ? 'border-cyan-500/20 bg-cyan-950/10' : 'border-white/5 hover:border-cyan-500/40 hover:bg-cyan-500/5'}`}
+                          >
+                            <div className="flex items-center gap-2 truncate pr-4">
+                              {source.type === 'maps' ? (
+                                <MapIcon className="w-3 h-3 text-cyan-500 shrink-0" />
+                              ) : (
+                                <Globe className="w-3 h-3 text-gray-500 group-hover:text-cyan-500 shrink-0" />
+                              )}
+                              <span className={`text-[10px] font-medium truncate ${source.type === 'maps' ? 'text-cyan-400' : 'text-gray-400 group-hover:text-cyan-400'}`}>
+                                {source.title}
+                              </span>
+                            </div>
+                            {source.type === 'maps' && (
+                              <span translate="no" className="mr-2 shrink-0 text-[9px] text-gray-400">Google Maps</span>
+                            )}
+                            <ExternalLink className={`w-3 h-3 shrink-0 ${source.type === 'maps' ? 'text-cyan-600' : 'text-gray-600 group-hover:text-cyan-600'}`} />
+                          </a>
+                        ))}
+                      </div>
+                    </section>
+                  )}
                   {/* Search queries: executed (from grounding metadata) vs. claimed by the model */}
                   {result && result.groundingQueries.length > 0 && (
                     <section className="space-y-3">
@@ -857,36 +937,6 @@ export default function App() {
                     </div>
                   </section>
 
-                  {/* Verification Sources */}
-                  {result?.sources && result.sources.length > 0 && (
-                    <section className="space-y-3">
-                      <label className="text-[10px] uppercase tracking-widest text-gray-500 font-bold block">Verification Sources</label>
-                      <div className="space-y-2">
-                        {result.sources.map((source, i) => (
-                          <a 
-                            key={i} 
-                            href={source.uri} 
-                            target="_blank" 
-                            rel="noopener noreferrer"
-                            onClick={(e) => handleSourceClick(source, e)}
-                            className={`flex items-center justify-between p-3 rounded bg-white/2 border transition-all cursor-pointer group ${source.type === 'maps' ? 'border-cyan-500/20 bg-cyan-950/10' : 'border-white/5 hover:border-cyan-500/40 hover:bg-cyan-500/5'}`}
-                          >
-                            <div className="flex items-center gap-2 truncate pr-4">
-                              {source.type === 'maps' ? (
-                                <MapIcon className="w-3 h-3 text-cyan-500 shrink-0" />
-                              ) : (
-                                <Globe className="w-3 h-3 text-gray-500 group-hover:text-cyan-500 shrink-0" />
-                              )}
-                              <span className={`text-[10px] font-medium truncate ${source.type === 'maps' ? 'text-cyan-400' : 'text-gray-400 group-hover:text-cyan-400'}`}>
-                                {source.title}
-                              </span>
-                            </div>
-                            <ExternalLink className={`w-3 h-3 shrink-0 ${source.type === 'maps' ? 'text-cyan-600' : 'text-gray-600 group-hover:text-cyan-600'}`} />
-                          </a>
-                        ))}
-                      </div>
-                    </section>
-                  )}
                 </motion.div>
               ) : (
                 <motion.div 
@@ -969,6 +1019,7 @@ export default function App() {
                               <span className="text-[9px] text-cyan-600 font-mono">{item.result.coordinates ? `${(item.result.confidence * 100).toFixed(0)}% (model)` : 'NOT DETERMINED'}</span>
                               <span className="text-[9px] text-gray-600 font-mono">{new Date(item.timestamp).toLocaleDateString()}</span>
                             </div>
+                            <p className="mt-1 text-[9px] text-gray-400">{GROUNDING_STATUS_LABELS[groundingStatus(item.result)]}</p>
                           </div>
                           <button 
                             onClick={(e) => deleteHistoryItem(item.id, e)}
@@ -987,7 +1038,7 @@ export default function App() {
 
           <div className="mt-auto p-4 border-t border-white/5 bg-black/20">
             <div className="text-[10px] text-gray-600 font-mono uppercase leading-relaxed">
-              MODEL: {result?.model ?? config.modelName}<br/>
+              MODEL: {result?.model ?? (config.modelName || 'selection required')}<br/>
               STATUS: {isAnalyzing ? 'ANALYZING' : 'IDLE'}
               {result?.modelFallbackFrom && (<><br/><span className="text-amber-600">{result.modelFallbackFrom} unavailable, used {result.model}</span></>)}
             </div>
@@ -1077,21 +1128,22 @@ export default function App() {
                   <div className="space-y-1">
                      <span className="text-[9px] text-gray-500 uppercase font-bold tracking-widest block">Grounding</span>
                      <div className="flex gap-1.5">
-                        <button 
-                         onClick={() => setGroundingTool('search')}
-                         disabled={isAnalyzing}
-                         className={`px-2 py-0.5 rounded text-[9px] font-bold border transition-all ${groundingTool === 'search' ? 'bg-cyan-600/20 border-cyan-500/40 text-cyan-400' : 'bg-white/5 border-white/10 text-gray-700 hover:text-gray-400'}`}
-                        >
-                          WEB SEARCH
-                        </button>
-                        <button 
-                         onClick={() => setGroundingTool('maps')}
-                         disabled={isAnalyzing}
-                         className={`px-2 py-0.5 rounded text-[9px] font-bold border transition-all ${groundingTool === 'maps' ? 'bg-cyan-600/20 border-cyan-500/40 text-cyan-400' : 'bg-white/5 border-white/10 text-gray-700 hover:text-gray-400'}`}
-                        >
-                          GOOGLE MAPS
-                        </button>
+                        {(['none', 'search', 'maps'] as const).map((tool) => (
+                          <button
+                            key={tool}
+                            type="button"
+                            onClick={() => setGroundingTool(tool)}
+                            disabled={isAnalyzing || !groundingTools.includes(tool)}
+                            aria-pressed={groundingTool === tool}
+                            className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase border transition-all disabled:opacity-50 disabled:cursor-not-allowed ${groundingTool === tool ? 'bg-cyan-600/20 border-cyan-500/40 text-cyan-400' : 'bg-white/5 border-white/10 text-gray-400 hover:text-gray-300'}`}
+                          >
+                            {GROUNDING_LABELS[tool]}
+                          </button>
+                        ))}
                      </div>
+                     {groundingTool !== 'none' && (
+                       <p className="text-[10px] text-amber-400/90">Google applies grounding quotas and may bill for this mode.</p>
+                     )}
                   </div>
 
                </div>
@@ -1211,14 +1263,24 @@ export default function App() {
                     animate={{ y: 0, opacity: 1 }}
                     className="mt-6 px-4 py-2 bg-red-950/40 border border-red-500/40 rounded text-xs text-red-400 font-mono max-w-lg"
                   >
-                    SYS_ERR: {error}
+                    <p role="alert">{error}</p>
+                    {canRetryWithoutSearch && (
+                      <button
+                        type="button"
+                        disabled={isAnalyzing}
+                        onClick={() => void handleAnalyze('none')}
+                        className="mt-2 block text-cyan-400 hover:underline disabled:opacity-50"
+                      >
+                        Retry without external search
+                      </button>
+                    )}
                     {errorNeedsKey && (
                       <button
                         type="button"
                         onClick={openSettings}
                         className="mt-2 flex items-center gap-1.5 text-cyan-400 hover:text-cyan-300 hover:underline"
                       >
-                        <Key className="w-3 h-3" /> Change API key{config.apiKey && ` (current ${keyHint(config.apiKey)})`}
+                        <Key className="w-3 h-3" /> Open Settings{config.apiKey && ` (key ${keyHint(config.apiKey)})`}
                       </button>
                     )}
                   </motion.div>
@@ -1344,7 +1406,7 @@ export default function App() {
                  </button>
               </form>
               <div className="mt-2 text-[8px] font-mono text-gray-600 text-center uppercase tracking-widest">
-                 Model: {result.model} · answers need independent verification
+                 Model: {config.modelName} · answers need independent verification
               </div>
             </div>
           </aside>
@@ -1402,9 +1464,9 @@ export default function App() {
                     On Google's free tier, submitted images may be used to improve Google products and may be seen by human reviewers. Do not upload sensitive or unpublished material with a free-tier key.
                   </p>
                   <p className="text-cyan-300/90">
-                    {selectedModel === FREE_MODEL
-                      ? 'Gemini 2.5 Flash supports free grounding quotas on eligible existing Google AI Studio projects. Google restricts access for new projects. WEB SEARCH is selected by default for this model; Maps may have different quotas.'
-                      : 'Google Search and Maps grounding with Gemini 3.x requires a project with billing enabled. If you have a Free key with access to Gemini 2.5 Flash, select it below and use WEB SEARCH. Model and grounding usage have separate limits and pricing.'}
+                    {selectedModel === 'gemini-2.5-flash-lite'
+                      ? 'Eligible projects with prior Gemini 2.5 usage can use Web Search within Google’s grounding quota.'
+                      : 'Web Search and Google Maps require a Gemini project with billing enabled. No external search uses only the model’s image analysis.'}
                   </p>
                   <a 
                     href="https://aistudio.google.com/app/apikey" 
@@ -1427,7 +1489,7 @@ export default function App() {
                       <input 
                         type={showKey ? 'text' : 'password'}
                         value={apiKeyInput}
-                        onChange={e => { setApiKeyInput(e.target.value); setKeyInputError(null); }}
+                        onChange={e => { setApiKeyInput(e.target.value); setKeyInputError(null); resetModelCheck(); }}
                         placeholder="AIzaSy..."
                         autoComplete="off"
                         spellCheck={false}
@@ -1445,7 +1507,7 @@ export default function App() {
                         {apiKeyInput && (
                           <button
                             type="button"
-                            onClick={() => { setApiKeyInput(''); setKeyInputError(null); }}
+                            onClick={() => { setApiKeyInput(''); setKeyInputError(null); resetModelCheck(); }}
                             className="p-1 text-gray-500 hover:text-red-400"
                             title="Clear field to paste another key"
                           >
@@ -1477,16 +1539,55 @@ export default function App() {
                   </div>
 
                   <div className="space-y-2">
-                    <label className="text-[10px] font-mono font-bold uppercase tracking-widest text-gray-500 block">
+                    <label htmlFor="active-model" className="text-[10px] font-mono font-bold uppercase tracking-widest text-gray-500 block">
                       Active Model
                     </label>
+                    {needsModel && (
+                      <p id="model-selection-notice" className="text-[11px] text-amber-400">
+                        The saved model was retired. Choose and save a model to resume analysis and chat.
+                      </p>
+                    )}
                     <select 
+                      id="active-model"
+                      aria-describedby={needsModel ? 'model-selection-notice' : undefined}
                       value={selectedModel}
-                      onChange={e => setSelectedModel(e.target.value)}
+                      onChange={e => {
+                        const model = e.target.value;
+                        setSelectedModel(model);
+                        resetModelCheck();
+                        if (!groundingToolsForModel(model).includes(selectedGrounding)) {
+                          setSelectedGrounding(DEFAULT_GROUNDING);
+                        }
+                      }}
                       className="w-full bg-[#111] border border-white/10 focus:border-cyan-500/50 rounded px-3 py-2.5 text-xs font-mono text-gray-300 focus:outline-none transition-all"
                     >
+                      <option value="" disabled>Choose a Gemini model</option>
                       {MODEL_OPTIONS.map((m) => (
                         <option key={m.id} value={m.id}>{m.label}</option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!isKnownModel(selectedModel) || !apiKeyInput.trim() || modelCheck.pending}
+                      onClick={() => void checkModel()}
+                      className="text-xs font-medium text-cyan-400 hover:underline disabled:opacity-50"
+                    >
+                      {modelCheck.pending ? 'Checking model…' : 'Check model access'}
+                    </button>
+                    {modelCheck.message && (
+                      <p role="status" className={modelCheck.error ? 'text-xs text-red-400' : 'text-xs text-gray-300'}>{modelCheck.message}</p>
+                    )}
+                    <label htmlFor="search-mode" className="text-[10px] font-mono font-bold uppercase tracking-widest text-gray-500 block">
+                      Search Mode
+                    </label>
+                    <select
+                      id="search-mode"
+                      value={selectedGrounding}
+                      onChange={e => setSelectedGrounding(e.target.value as GroundingTool)}
+                      className="w-full bg-[#111] border border-white/10 rounded px-3 py-2.5 text-xs font-mono text-gray-300"
+                    >
+                      {groundingToolsForModel(selectedModel).map(tool => (
+                        <option key={tool} value={tool}>{GROUNDING_LABELS[tool]}</option>
                       ))}
                     </select>
                   </div>
@@ -1501,7 +1602,7 @@ export default function App() {
                     if (confirm("Delete the saved API key, settings and analysis history from this browser?")) {
                       clearLocalData();
                       setConfig(DEFAULT_CONFIG);
-                      setGroundingTool(defaultGroundingForModel(DEFAULT_CONFIG.modelName));
+                      setSelectedGrounding(DEFAULT_GROUNDING);
                       setHistory([]);
                       setApiKeyInput('');
                       setSelectedModel(DEFAULT_CONFIG.modelName);
@@ -1523,6 +1624,7 @@ export default function App() {
                   </button>
                   <button 
                     type="button"
+                    disabled={!isKnownModel(selectedModel)}
                     onClick={() => {
                       const cleanKey = normalizeApiKey(apiKeyInput);
                       if (cleanKey && !hasValidKeyChars(cleanKey)) {
@@ -1531,22 +1633,20 @@ export default function App() {
                       }
                       setKeyInputError(null);
                       setApiKeyInput(cleanKey);
-                      const savedConfig = { apiKey: cleanKey, modelName: selectedModel, rememberKey: rememberKeyInput };
+                      const savedConfig = { apiKey: cleanKey, modelName: selectedModel, rememberKey: rememberKeyInput, groundingTool: selectedGrounding };
                       if (!saveConfig(savedConfig)) {
                         alert('Could not save settings: browser storage is unavailable.');
                         return;
                       }
-                      if (savedConfig.apiKey !== config.apiKey || savedConfig.modelName !== config.modelName) {
+                      if (savedConfig.apiKey !== config.apiKey || savedConfig.modelName !== config.modelName || savedConfig.groundingTool !== groundingTool) {
                         setError(null);
                         setErrorNeedsKey(false);
-                      }
-                      if (savedConfig.modelName !== config.modelName) {
-                        setGroundingTool(defaultGroundingForModel(savedConfig.modelName));
+                        setCanRetryWithoutSearch(false);
                       }
                       setConfig(savedConfig);
                       setIsSettingsOpen(false);
                     }}
-                    className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white border border-cyan-400/30 rounded text-[10px] font-mono uppercase tracking-wider font-bold transition-all shadow-[0_0_15px_rgba(8,145,178,0.2)]"
+                    className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white border border-cyan-400/30 rounded text-[10px] font-mono uppercase tracking-wider font-bold transition-all shadow-[0_0_15px_rgba(8,145,178,0.2)] disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     Save Configuration
                   </button>

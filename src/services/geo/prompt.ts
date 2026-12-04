@@ -1,6 +1,9 @@
 import type { AnalysisMode, GeolocationResult, GroundingTool } from './types';
 
 export function buildGeolocationPrompt(mode: AnalysisMode, tool: GroundingTool): string {
+  const verification = tool === 'none'
+    ? 'Use only visual evidence from the image. External search is disabled. Leave searchQueriesExecuted empty and describe the limits of the hypothesis.'
+    : `Use ${tool === 'maps' ? 'Google Maps' : 'Google Search'} to verify the visual clues. Use multiple specific queries when needed and report which queries you ran.`;
   return `Act as an expert OSINT (Open Source Intelligence) analyst specializing in image geolocation.
   Your goal is to determine the precise geographic location shown in the image by following a rigorous evidence-based workflow. Tone should be neutral, skeptical, and strictly evidence-based.
   Crucial Rule: Do NOT speculate beyond what is visually confirmed in the image. If a feature is not present, explicitly state "Not visible" or use null. Do not guess coordinates unless the location contains verifiable landmarks.
@@ -22,12 +25,8 @@ export function buildGeolocationPrompt(mode: AnalysisMode, tool: GroundingTool):
      - LIGHTING ANALYSIS: Sun azimuth (left/right/behind camera), shadow direction and length, estimated time of day, visible season indicators (snow, foliage, dry grass).
      - HUMAN INDICATORS: Clothing styles, visible uniforms, military or police insignia, logos on clothing or equipment.
   
-  3. EXPLICIT MULTI-QUERY GROUNDING & VERIFICATION:
-     - Generate and execute *multiple* specific search queries. Do not rely on just one attempt.
-     - Generate queries that combine elements (e.g., ["exact extracted text" + "suspected city name", "phone number", "unique symbol description"]).
-     - Translate detected words to English for generic searches, AND search the local language directly on maps.
-     - Use ${tool === 'maps' ? 'the Google Maps tool' : 'Google Search'} to thoroughly query these features. 
-     - Verify if the architectural style, infrastructure, and vegetation match the suspected region.
+  3. VERIFICATION:
+     - ${verification}
    
   4. CHAIN OF THOUGHT & DEDUCTION: 
      - Broad region hypothesis: Deduce the broad region (e.g., "Left-hand traffic and tropical vegetation suggest Southeast Asia...").
@@ -49,7 +48,7 @@ export function buildGeolocationPrompt(mode: AnalysisMode, tool: GroundingTool):
     "identifiedSymbols": ["Description of symbol"],
     "searchQueriesExecuted": ["Query 1", "Query 2"],
     "evidence": ["e.g. Utility pole design matches Polish Standard...", "e.g. Text is Cyrillic, likely Ukrainian..."],
-    "description": "A detailed step-by-step reasoning of how you arrived at this location, including broad region hypothesis, verification searches steps, resolution of conflicting clues, and why alternative regions were eliminated."
+    "description": "A detailed step-by-step reasoning of how you arrived at this location, including broad region hypothesis, verification steps, resolution of conflicting clues, and why alternative regions were eliminated."
   }`;
 }
 

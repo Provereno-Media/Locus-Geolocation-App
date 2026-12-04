@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { DEFAULT_MODEL, hasValidKeyChars, normalizeApiKey } from '../../src/services/config';
+import { DEFAULT_GROUNDING, DEFAULT_MODEL, groundingToolsForModel, hasValidKeyChars, isGroundingTool, isRetiredModel, normalizeApiKey } from '../../src/services/config';
 import { DirectGeminiProvider } from '../../src/services/geo/directGeminiProvider';
 import { LocusError } from '../../src/services/geo/errors';
 import { buildGeolocationPrompt } from '../../src/services/geo/prompt';
@@ -12,13 +12,13 @@ import { loadManifest, mimeTypeOf, type EvalItem } from './manifest';
 import { formatSummary, scoreAttempt, summarize, type Attempt } from './metrics';
 
 /** Errors after which further requests would fail the same way or keep spending quota. */
-const FATAL_ERRORS = new Set(['NO_KEY', 'BAD_KEY', 'AUTH', 'QUOTA', 'GROUNDING_QUOTA', 'REGION', 'MODEL_UNAVAILABLE', 'MODEL_RETIRED']);
+const FATAL_ERRORS = new Set(['NO_KEY', 'BAD_KEY', 'AUTH', 'KEY_RESTRICTED', 'PERMISSION', 'QUOTA', 'GROUNDING_QUOTA', 'GROUNDING_UNAVAILABLE', 'MODEL_TOOL_UNAVAILABLE', 'REGION', 'MODEL_UNAVAILABLE', 'MODEL_RETIRED']);
 
 const USAGE = `Usage: npm run eval -- --data <locus-eval dir> [options]
 
   --data <dir>       locus-eval checkout (or LOCUS_EVAL_DIR)
   --model <id>       Gemini model (default ${DEFAULT_MODEL})
-  --tool maps|search grounding tool (default maps, as in the app)
+  --tool none|search|maps  search mode (default none, as in the app)
   --repeat <n>       runs per image (default 1)
   --only <ids>       comma-separated ids, e.g. e001,e004
   --label <name>     variant name in the results file (default <model>-<tool>)
@@ -62,7 +62,7 @@ async function main(): Promise<number> {
     options: {
       data: { type: 'string' },
       model: { type: 'string', default: DEFAULT_MODEL },
-      tool: { type: 'string', default: 'maps' },
+      tool: { type: 'string', default: DEFAULT_GROUNDING },
       repeat: { type: 'string', default: '1' },
       only: { type: 'string' },
       label: { type: 'string' },
@@ -77,11 +77,20 @@ async function main(): Promise<number> {
     return 0;
   }
 
+  if (isRetiredModel(values.model)) {
+    console.error('This model was retired. Pass an available model explicitly with --model.');
+    return 2;
+  }
+
   const dataDir = values.data ?? process.env.LOCUS_EVAL_DIR;
   const tool = values.tool;
   const repeat = Number(values.repeat);
-  if (!dataDir || (tool !== 'maps' && tool !== 'search') || !Number.isInteger(repeat) || repeat < 1) {
+  if (!dataDir || !isGroundingTool(tool) || !Number.isInteger(repeat) || repeat < 1) {
     console.error(USAGE);
+    return 2;
+  }
+  if (!groundingToolsForModel(values.model).includes(tool)) {
+    console.error('This model and search mode are incompatible in LOCUS.');
     return 2;
   }
 
@@ -99,12 +108,12 @@ async function main(): Promise<number> {
 
   const model = values.model;
   const label = values.label ?? `${model}-${tool}`;
-  console.log(`Items: ${items.length} (${countBy(items)}); ${items.length * repeat} requests to ${model} with ${tool} grounding`);
+  console.log(`Items: ${items.length} (${countBy(items)}); ${items.length * repeat} requests to ${model} (search mode: ${tool})`);
   if (values['dry-run']) return 0;
 
   const apiKey = normalizeApiKey(process.env.LOCUS_EVAL_API_KEY ?? '');
   if (!apiKey || !hasValidKeyChars(apiKey)) {
-    console.error('Set LOCUS_EVAL_API_KEY to a Gemini API key. Gemini 3.x grounding requires billing; eligible Free projects can use --model gemini-2.5-flash --tool search.');
+    console.error('Set LOCUS_EVAL_API_KEY to a Gemini API key with access to the selected model and grounding tool.');
     return 2;
   }
 

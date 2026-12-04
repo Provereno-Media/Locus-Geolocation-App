@@ -3,18 +3,20 @@ import type { GroundingTool } from './geo/types';
 export interface ModelOption {
   id: string;
   label: string;
-  preview?: boolean;
+  groundingTools: readonly GroundingTool[];
 }
 
-const SEARCH_ONLY_MODEL = 'gemini-2.5-flash-lite';
+export const DEFAULT_GROUNDING: GroundingTool = 'none';
+export const GROUNDING_LABELS = { none: 'No external search', search: 'Web Search', maps: 'Google Maps' } as const;
+const ALL_GROUNDING_TOOLS = ['none', 'search', 'maps'] as const;
 
 /** Models offered in Settings. The Gemini 3 models require billing for grounding. */
 export const MODEL_OPTIONS: readonly ModelOption[] = [
-  { id: SEARCH_ONLY_MODEL, label: 'Gemini 2.5 Flash-Lite (Web Search, eligible projects)' },
-  { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (recommended with billing)' },
-  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
-  { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash' },
-  { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro (preview, slower, may be withdrawn)', preview: true },
+  { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', groundingTools: ALL_GROUNDING_TOOLS },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', groundingTools: ALL_GROUNDING_TOOLS },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', groundingTools: ALL_GROUNDING_TOOLS },
+  { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro (preview)', groundingTools: ALL_GROUNDING_TOOLS },
+  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (eligible projects)', groundingTools: ['none', 'search'] },
 ];
 
 export const DEFAULT_MODEL = 'gemini-3.6-flash';
@@ -25,9 +27,10 @@ export interface LocusConfig {
   modelName: string;
   /** true: key kept in localStorage across sessions; false: only in this tab's sessionStorage. */
   rememberKey: boolean;
+  groundingTool: GroundingTool;
 }
 
-export const DEFAULT_CONFIG: LocusConfig = { apiKey: '', modelName: DEFAULT_MODEL, rememberKey: true };
+export const DEFAULT_CONFIG: LocusConfig = { apiKey: '', modelName: DEFAULT_MODEL, rememberKey: true, groundingTool: DEFAULT_GROUNDING };
 
 const CONFIG_KEY = 'locus_config';
 const SESSION_KEY = 'locus_session_key';
@@ -55,16 +58,16 @@ export function isKnownModel(id: string): boolean {
 }
 
 export function isRetiredModel(id: string): boolean {
-  // Google now redirects these requests under the replacement model's pricing.
-  return id.replace(/^models\//, '') === 'gemini-2.5-flash';
+  const name = id.replace(/^models\//, '');
+  return name === 'gemini-2.5-flash' || name === 'gemini-3.5-flash';
 }
 
-export function isSearchOnlyModel(id: string): boolean {
-  return id.replace(/^models\//, '') === SEARCH_ONLY_MODEL;
+export function groundingToolsForModel(id: string): readonly GroundingTool[] {
+  return MODEL_OPTIONS.find((model) => model.id === id.replace(/^models\//, ''))?.groundingTools ?? [DEFAULT_GROUNDING];
 }
 
-export function defaultGroundingForModel(id: string): GroundingTool {
-  return isSearchOnlyModel(id) ? 'search' : 'maps';
+export function isGroundingTool(value: unknown): value is GroundingTool {
+  return value === 'none' || value === 'search' || value === 'maps';
 }
 
 function readSessionKey(): string {
@@ -81,7 +84,7 @@ export function getConfig(): LocusConfig {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LocusConfig>;
       const rememberKey = parsed.rememberKey !== false;
-      const savedModel = typeof parsed.modelName === 'string' ? parsed.modelName : DEFAULT_MODEL;
+      const savedModel = typeof parsed.modelName === 'string' ? parsed.modelName.replace(/^models\//, '') : DEFAULT_MODEL;
       let modelName = DEFAULT_MODEL;
       if (savedModel === '' || isRetiredModel(savedModel)) {
         modelName = '';
@@ -92,6 +95,9 @@ export function getConfig(): LocusConfig {
         apiKey: normalizeApiKey(rememberKey ? (typeof parsed.apiKey === 'string' ? parsed.apiKey : '') : readSessionKey()),
         modelName,
         rememberKey,
+        groundingTool: isGroundingTool(parsed.groundingTool) && groundingToolsForModel(modelName).includes(parsed.groundingTool)
+          ? parsed.groundingTool
+          : DEFAULT_GROUNDING,
       };
     }
   } catch (e) {

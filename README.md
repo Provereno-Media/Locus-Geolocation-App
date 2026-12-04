@@ -11,8 +11,8 @@ LOCUS sends an image to Google Gemini with Google Maps or Google Search groundin
 <img width="1437" height="780" alt="locus" src="https://github.com/user-attachments/assets/2881fdc4-1c31-4d56-b9e7-05faeb698c29" />
 
 - **BYOK.** Runs entirely in the browser. Each user enters their own Gemini API key in Settings; the browser calls the Gemini API directly. Provereno servers never receive images or keys. See [ADR-001](docs/adr/ADR-001-access-tiers.md).
-- **Model selection.** Grounding with Gemini 3 requires a Google project with billing enabled. The default for new installations is `gemini-3.6-flash`. If you previously selected Gemini 2.5 Flash, choose and save a model in Settings to resume analysis and chat. See [Google's deprecations](https://aistudio.google.com/docs/deprecations#gemini-2.5-flash-deprecated-models) and [tool pricing](https://aistudio.google.com/docs/pricing#pricing-for-tools).
-- **Web Search without billing.** Choose **Gemini 2.5 Flash-Lite** in Settings if your Google project has access to it. Google restricts access to projects with prior Gemini 2.5 usage and applies free grounding quotas. LOCUS offers WEB SEARCH for this model. See [model availability and pricing](https://aistudio.google.com/docs/models/gemini-2.5-flash-lite).
+- **Model selection.** New installations use `gemini-3.6-flash` with **No external search**. Google Search and Maps on Gemini 3 and newer require a project with billing enabled and available quota. If your saved model was retired, choose and save an available model in Settings. See [Google's deprecations](https://aistudio.google.com/docs/deprecations#gemini-2.5-flash-deprecated-models) and [tool pricing](https://aistudio.google.com/docs/pricing#pricing-for-tools).
+- **Web Search without billing.** Choose **Gemini 2.5 Flash-Lite** in Settings if your Google project has access to it. Google restricts access to projects with prior Gemini 2.5 usage and applies free grounding quotas. LOCUS offers Web Search and image analysis without external search for this model. See [model availability and pricing](https://aistudio.google.com/docs/models/gemini-2.5-flash-lite).
 - **Pro tier** (planned) will use a Provereno-managed key through a server proxy. Both tiers share the `GeoProvider` interface in `src/services/geo`.
 
 Privacy note: on Google's free tier, submitted content may be used to improve Google products and may be reviewed by humans; with billing enabled, Google's paid-service terms apply.
@@ -37,7 +37,7 @@ Enter your Gemini API key in the app's Settings. This BYOK version does not read
 `GEMINI_API_KEY` or model settings from `.env.local`, and does not embed the key
 in the build. If port 3000 is busy, run `npm run dev -- --port 3001`.
 
-Choose and save a model in Settings before uploading an image for analysis. If
+Choose and save a model and search mode in Settings before uploading an image for analysis. If
 Google rejects the selected model or grounding tool, check your project's model
 access, billing and grounding limits in AI Studio.
 
@@ -73,7 +73,8 @@ scripts/eval/                     accuracy evaluation against a set of images
 ```bash
 export LOCUS_EVAL_API_KEY=...       # key with grounding access for the selected model
 npm run eval -- --data ../locus-eval --dry-run
-npm run eval -- --data ../locus-eval --model gemini-3.6-flash --tool maps --label baseline
+npm run eval -- --data ../locus-eval --model gemini-3.6-flash --tool none --label visual-baseline
+npm run eval -- --data ../locus-eval --model gemini-3.6-flash --tool maps --label maps-baseline
 npm run eval -- --data ../locus-eval --model gemini-2.5-flash-lite --tool search --label flash-lite-search
 ```
 

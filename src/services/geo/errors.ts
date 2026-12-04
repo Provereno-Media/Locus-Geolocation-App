@@ -23,7 +23,7 @@ const MESSAGES: Record<LocusErrorCode, string> = {
     'Google refused Search/Maps grounding. Check your project billing and grounding limits in Google AI Studio.',
   REGION: 'Gemini API is not available in your region.',
   MODEL_SELECTION_REQUIRED: 'Choose a Gemini model in Settings before making a request.',
-  MODEL_TOOL_UNAVAILABLE: 'Gemini 2.5 Flash-Lite uses WEB SEARCH in LOCUS. Choose WEB SEARCH or select a model for Google Maps.',
+  MODEL_TOOL_UNAVAILABLE: 'The selected model does not support this search mode in LOCUS. Choose an available mode or model.',
   MODEL_UNAVAILABLE: 'The selected model is not available for this key. Choose another model in Settings.',
   MODEL_RETIRED: 'Google no longer offers this model for this project. Choose another model in Settings.',
   BLOCKED: 'Gemini returned no answer for this image (blocked or empty response).',

@@ -63,6 +63,15 @@ describe('DirectGeminiProvider', () => {
     expect(ctorArgs).toEqual([{ apiKey: 'test-key' }]);
   });
 
+  it('analyzes an image without sending any external search tool', async () => {
+    generateContent.mockResolvedValue(answer(good));
+    const result = await provider().analyzeImage({ ...input, groundingTool: 'none' });
+    const request = generateContent.mock.calls[0][0];
+    expect(request.config.tools).toBeUndefined();
+    expect(request.contents[0].parts[1].text).toContain('External search is disabled');
+    expect(result).toMatchObject({ groundingTool: 'none', sources: [], groundingQueries: [] });
+  });
+
   it('does not request JSON mode together with Maps grounding', async () => {
     generateContent.mockResolvedValue(answer(good));
     await provider().analyzeImage(input);
@@ -221,7 +230,7 @@ describe('DirectGeminiProvider', () => {
   it.each(['gemini-2.5-flash', 'gemini-3.8-flash', 'unknown'])('uses the configured chat model when history names %s', async (model) => {
     generateContent.mockResolvedValue(answer(good));
     const result = { ...(await provider().analyzeImage(input)), model };
-    provider('gemini-3.5-flash').createChatSession({ base64Data: 'AAAA', mimeType: 'image/jpeg' }, result);
-    expect(chatsCreate.mock.calls[0][0].model).toBe('gemini-3.5-flash');
+    provider('gemini-3.6-flash').createChatSession({ base64Data: 'AAAA', mimeType: 'image/jpeg' }, result);
+    expect(chatsCreate.mock.calls[0][0].model).toBe('gemini-3.6-flash');
   });
 });

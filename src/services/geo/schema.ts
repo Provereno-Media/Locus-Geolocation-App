@@ -175,7 +175,7 @@ export function normalizeStoredResult(raw: unknown): GeolocationResult | null {
     model: typeof r.model === 'string' ? r.model : 'unknown',
     modelFallbackFrom: typeof r.modelFallbackFrom === 'string' ? r.modelFallbackFrom : undefined,
     mode: r.mode === 'satellite' || r.mode === 'flora' ? r.mode : 'visual',
-    groundingTool: r.groundingTool === 'search' ? 'search' : 'maps',
+    groundingTool: r.groundingTool === 'search' || r.groundingTool === 'none' ? r.groundingTool : 'maps',
     analyzedAt: typeof r.analyzedAt === 'string' ? r.analyzedAt : new Date(0).toISOString(),
   };
 }

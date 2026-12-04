@@ -47,11 +47,12 @@ import {
 import {
   clearLocalData,
   DEFAULT_CONFIG,
-  defaultGroundingForModel,
+  DEFAULT_GROUNDING,
+  GROUNDING_LABELS,
+  groundingToolsForModel,
   getConfig,
   hasValidKeyChars,
   isKnownModel,
-  isSearchOnlyModel,
   normalizeApiKey,
   MODEL_OPTIONS,
   saveConfig,
@@ -206,11 +207,17 @@ export default function App() {
   // Config Management
   const [config, setConfig] = useState<LocusConfig>(() => getConfig());
   const needsModel = !config.modelName;
-  const searchOnly = isSearchOnlyModel(config.modelName);
-  const [groundingTool, setGroundingTool] = useState<GroundingTool>(() => defaultGroundingForModel(config.modelName));
+  const { groundingTool } = config;
+  const groundingTools = groundingToolsForModel(config.modelName);
+  const setGroundingTool = (tool: GroundingTool) => {
+    const updated = { ...config, groundingTool: tool };
+    if (saveConfig(updated)) setConfig(updated);
+    else setError('Could not save the search mode. Browser storage is unavailable.');
+  };
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState(config.apiKey);
   const [selectedModel, setSelectedModel] = useState(config.modelName);
+  const [selectedGrounding, setSelectedGrounding] = useState(groundingTool);
   const [rememberKeyInput, setRememberKeyInput] = useState(config.rememberKey);
   const [showKey, setShowKey] = useState(false);
   const [keyInputError, setKeyInputError] = useState<string | null>(null);
@@ -218,6 +225,7 @@ export default function App() {
   const openSettings = () => {
     setApiKeyInput(config.apiKey);
     setSelectedModel(config.modelName);
+    setSelectedGrounding(groundingTool);
     setRememberKeyInput(config.rememberKey);
     setShowKey(false);
     setKeyInputError(null);
@@ -1084,21 +1092,18 @@ export default function App() {
                   <div className="space-y-1">
                      <span className="text-[9px] text-gray-500 uppercase font-bold tracking-widest block">Grounding</span>
                      <div className="flex gap-1.5">
-                        <button 
-                         onClick={() => setGroundingTool('search')}
-                         disabled={isAnalyzing}
-                         className={`px-2 py-0.5 rounded text-[9px] font-bold border transition-all ${groundingTool === 'search' ? 'bg-cyan-600/20 border-cyan-500/40 text-cyan-400' : 'bg-white/5 border-white/10 text-gray-700 hover:text-gray-400'}`}
-                        >
-                          WEB SEARCH
-                        </button>
-                        <button 
-                         onClick={() => setGroundingTool('maps')}
-                         disabled={isAnalyzing || searchOnly}
-                         title={searchOnly ? 'Gemini 2.5 Flash-Lite uses WEB SEARCH' : undefined}
-                         className={`px-2 py-0.5 rounded text-[9px] font-bold border transition-all disabled:opacity-50 disabled:cursor-not-allowed ${groundingTool === 'maps' ? 'bg-cyan-600/20 border-cyan-500/40 text-cyan-400' : 'bg-white/5 border-white/10 text-gray-700 hover:text-gray-400'}`}
-                        >
-                          GOOGLE MAPS
-                        </button>
+                        {(['none', 'search', 'maps'] as const).map((tool) => (
+                          <button
+                            key={tool}
+                            type="button"
+                            onClick={() => setGroundingTool(tool)}
+                            disabled={isAnalyzing || !groundingTools.includes(tool)}
+                            aria-pressed={groundingTool === tool}
+                            className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase border transition-all disabled:opacity-50 disabled:cursor-not-allowed ${groundingTool === tool ? 'bg-cyan-600/20 border-cyan-500/40 text-cyan-400' : 'bg-white/5 border-white/10 text-gray-400 hover:text-gray-300'}`}
+                          >
+                            {GROUNDING_LABELS[tool]}
+                          </button>
+                        ))}
                      </div>
                   </div>
 
@@ -1410,9 +1415,9 @@ export default function App() {
                     On Google's free tier, submitted images may be used to improve Google products and may be seen by human reviewers. Do not upload sensitive or unpublished material with a free-tier key.
                   </p>
                   <p className="text-cyan-300/90">
-                    {isSearchOnlyModel(selectedModel)
-                      ? 'Gemini 2.5 Flash-Lite uses WEB SEARCH. Google offers a free grounding quota for eligible projects with prior Gemini 2.5 usage.'
-                      : 'Google Search and Maps grounding with Gemini 3 models requires a Google project with billing enabled. Model and grounding usage have separate limits and pricing.'}
+                    {selectedModel === 'gemini-2.5-flash-lite'
+                      ? 'Eligible projects with prior Gemini 2.5 usage can use Web Search within Google’s grounding quota.'
+                      : 'Web Search and Google Maps require a Gemini project with billing enabled. No external search uses only the model’s image analysis.'}
                   </p>
                   <a 
                     href="https://aistudio.google.com/app/apikey" 
@@ -1490,19 +1495,38 @@ export default function App() {
                     </label>
                     {needsModel && (
                       <p id="model-selection-notice" className="text-[11px] text-amber-400">
-                        Gemini 2.5 Flash was retired. Choose and save a model to resume analysis and chat.
+                        The saved model was retired. Choose and save a model to resume analysis and chat.
                       </p>
                     )}
                     <select 
                       id="active-model"
                       aria-describedby={needsModel ? 'model-selection-notice' : undefined}
                       value={selectedModel}
-                      onChange={e => setSelectedModel(e.target.value)}
+                      onChange={e => {
+                        const model = e.target.value;
+                        setSelectedModel(model);
+                        if (!groundingToolsForModel(model).includes(selectedGrounding)) {
+                          setSelectedGrounding(DEFAULT_GROUNDING);
+                        }
+                      }}
                       className="w-full bg-[#111] border border-white/10 focus:border-cyan-500/50 rounded px-3 py-2.5 text-xs font-mono text-gray-300 focus:outline-none transition-all"
                     >
                       <option value="" disabled>Choose a Gemini model</option>
                       {MODEL_OPTIONS.map((m) => (
                         <option key={m.id} value={m.id}>{m.label}</option>
+                      ))}
+                    </select>
+                    <label htmlFor="search-mode" className="text-[10px] font-mono font-bold uppercase tracking-widest text-gray-500 block">
+                      Search Mode
+                    </label>
+                    <select
+                      id="search-mode"
+                      value={selectedGrounding}
+                      onChange={e => setSelectedGrounding(e.target.value as GroundingTool)}
+                      className="w-full bg-[#111] border border-white/10 rounded px-3 py-2.5 text-xs font-mono text-gray-300"
+                    >
+                      {groundingToolsForModel(selectedModel).map(tool => (
+                        <option key={tool} value={tool}>{GROUNDING_LABELS[tool]}</option>
                       ))}
                     </select>
                   </div>
@@ -1517,7 +1541,7 @@ export default function App() {
                     if (confirm("Delete the saved API key, settings and analysis history from this browser?")) {
                       clearLocalData();
                       setConfig(DEFAULT_CONFIG);
-                      setGroundingTool(defaultGroundingForModel(DEFAULT_CONFIG.modelName));
+                      setSelectedGrounding(DEFAULT_GROUNDING);
                       setHistory([]);
                       setApiKeyInput('');
                       setSelectedModel(DEFAULT_CONFIG.modelName);
@@ -1548,17 +1572,14 @@ export default function App() {
                       }
                       setKeyInputError(null);
                       setApiKeyInput(cleanKey);
-                      const savedConfig = { apiKey: cleanKey, modelName: selectedModel, rememberKey: rememberKeyInput };
+                      const savedConfig = { apiKey: cleanKey, modelName: selectedModel, rememberKey: rememberKeyInput, groundingTool: selectedGrounding };
                       if (!saveConfig(savedConfig)) {
                         alert('Could not save settings: browser storage is unavailable.');
                         return;
                       }
-                      if (savedConfig.apiKey !== config.apiKey || savedConfig.modelName !== config.modelName) {
+                      if (savedConfig.apiKey !== config.apiKey || savedConfig.modelName !== config.modelName || savedConfig.groundingTool !== groundingTool) {
                         setError(null);
                         setErrorNeedsKey(false);
-                      }
-                      if (savedConfig.modelName !== config.modelName) {
-                        setGroundingTool(defaultGroundingForModel(savedConfig.modelName));
                       }
                       setConfig(savedConfig);
                       setIsSettingsOpen(false);

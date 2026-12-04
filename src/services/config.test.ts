@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearLocalData, DEFAULT_MODEL, defaultGroundingForModel, getConfig, hasValidKeyChars, MODEL_OPTIONS, normalizeApiKey, saveConfig } from './config';
+import { clearLocalData, DEFAULT_MODEL, groundingToolsForModel, getConfig, hasValidKeyChars, MODEL_OPTIONS, normalizeApiKey, saveConfig } from './config';
 
 class MemoryStorage {
   private data = new Map<string, string>();
@@ -29,30 +29,30 @@ beforeEach(() => {
 
 describe('config storage', () => {
   it('defaults to remembering the key', () => {
-    expect(getConfig()).toEqual({ apiKey: '', modelName: DEFAULT_MODEL, rememberKey: true });
+    expect(getConfig()).toEqual({ apiKey: '', modelName: DEFAULT_MODEL, rememberKey: true, groundingTool: 'none' });
   });
 
   it('replaces a saved model that is no longer offered with the default', () => {
-    local.setItem('locus_config', JSON.stringify({ apiKey: 'k', modelName: 'withdrawn-model', rememberKey: true }));
+    local.setItem('locus_config', JSON.stringify({ apiKey: 'k', modelName: 'withdrawn-model', rememberKey: true, groundingTool: 'none' }));
     expect(getConfig().modelName).toBe(DEFAULT_MODEL);
     expect(DEFAULT_MODEL).toBe('gemini-3.6-flash');
   });
 
-  it.each(['gemini-2.5-flash', 'models/gemini-2.5-flash'])('requires a new choice for retired model %s', (modelName) => {
-    const saved = JSON.stringify({ apiKey: 'key', modelName, rememberKey: true });
+  it.each(['gemini-2.5-flash', 'models/gemini-2.5-flash', 'gemini-3.5-flash'])('requires a new choice for retired model %s', (modelName) => {
+    const saved = JSON.stringify({ apiKey: 'key', modelName, rememberKey: true, groundingTool: 'none' });
     local.setItem('locus_config', saved);
 
-    expect(getConfig()).toEqual({ apiKey: 'key', modelName: '', rememberKey: true });
+    expect(getConfig()).toEqual({ apiKey: 'key', modelName: '', rememberKey: true, groundingTool: 'none' });
     expect(getConfig().modelName).toBe('');
     expect(local.getItem('locus_config')).toBe(saved);
     expect(MODEL_OPTIONS.some(({ id }) => id === modelName)).toBe(false);
   });
 
   it('preserves a tab-only key while waiting and saves the explicit replacement', () => {
-    local.setItem('locus_config', JSON.stringify({ modelName: 'gemini-2.5-flash', rememberKey: false }));
+    local.setItem('locus_config', JSON.stringify({ modelName: 'gemini-2.5-flash', rememberKey: false, groundingTool: 'none' }));
     session.setItem('locus_session_key', 'tab-key');
     const pending = getConfig();
-    expect(pending).toEqual({ apiKey: 'tab-key', modelName: '', rememberKey: false });
+    expect(pending).toEqual({ apiKey: 'tab-key', modelName: '', rememberKey: false, groundingTool: 'none' });
 
     const replacement = { ...pending, modelName: 'gemini-3.8-flash' };
     expect(saveConfig(replacement)).toBe(true);
@@ -60,44 +60,44 @@ describe('config storage', () => {
     expect(local.getItem('locus_config')).not.toContain('tab-key');
   });
 
-  it('preserves an explicitly selected Flash-Lite model and defaults it to Search', () => {
-    const saved = { apiKey: 'key', modelName: 'gemini-2.5-flash-lite', rememberKey: true };
+  it('persists the explicitly selected compatible search mode', () => {
+    const saved = { apiKey: 'key', modelName: 'gemini-2.5-flash-lite', rememberKey: true, groundingTool: 'search' } as const;
     expect(saveConfig(saved)).toBe(true);
     const config = getConfig();
     expect(config).toEqual(saved);
-    expect(defaultGroundingForModel(config.modelName)).toBe('search');
-    expect(defaultGroundingForModel(DEFAULT_MODEL)).toBe('maps');
+    expect(groundingToolsForModel(config.modelName)).toEqual(['none', 'search']);
+    expect(groundingToolsForModel(DEFAULT_MODEL)).toContain('maps');
   });
 
   it('reads configs saved before the rememberKey option as remembered', () => {
     local.setItem('locus_config', JSON.stringify({ apiKey: 'old-key', modelName: DEFAULT_MODEL }));
-    expect(getConfig()).toMatchObject({ apiKey: 'old-key', rememberKey: true });
+    expect(getConfig()).toMatchObject({ apiKey: 'old-key', rememberKey: true, groundingTool: 'none' });
   });
 
   it('keeps a remembered key in localStorage only', () => {
-    expect(saveConfig({ apiKey: 'k1', modelName: DEFAULT_MODEL, rememberKey: true })).toBe(true);
+    expect(saveConfig({ apiKey: 'k1', modelName: DEFAULT_MODEL, rememberKey: true, groundingTool: 'none' })).toBe(true);
     expect(JSON.parse(local.getItem('locus_config')!).apiKey).toBe('k1');
     expect(session.getItem('locus_session_key')).toBeNull();
     expect(getConfig().apiKey).toBe('k1');
   });
 
   it('keeps a non-remembered key out of localStorage', () => {
-    saveConfig({ apiKey: 'k1', modelName: DEFAULT_MODEL, rememberKey: true });
-    saveConfig({ apiKey: 'k2', modelName: DEFAULT_MODEL, rememberKey: false });
+    saveConfig({ apiKey: 'k1', modelName: DEFAULT_MODEL, rememberKey: true, groundingTool: 'none' });
+    saveConfig({ apiKey: 'k2', modelName: DEFAULT_MODEL, rememberKey: false, groundingTool: 'none' });
     expect(local.getItem('locus_config')).not.toContain('k1');
     expect(local.getItem('locus_config')).not.toContain('k2');
     expect(session.getItem('locus_session_key')).toBe('k2');
-    expect(getConfig()).toMatchObject({ apiKey: 'k2', rememberKey: false });
+    expect(getConfig()).toMatchObject({ apiKey: 'k2', rememberKey: false, groundingTool: 'none' });
   });
 
   it('loses a non-remembered key when the session ends', () => {
-    saveConfig({ apiKey: 'k2', modelName: DEFAULT_MODEL, rememberKey: false });
+    saveConfig({ apiKey: 'k2', modelName: DEFAULT_MODEL, rememberKey: false, groundingTool: 'none' });
     session.clear();
-    expect(getConfig()).toMatchObject({ apiKey: '', rememberKey: false });
+    expect(getConfig()).toMatchObject({ apiKey: '', rememberKey: false, groundingTool: 'none' });
   });
 
   it('clears the key from both storages', () => {
-    saveConfig({ apiKey: 'k2', modelName: DEFAULT_MODEL, rememberKey: false });
+    saveConfig({ apiKey: 'k2', modelName: DEFAULT_MODEL, rememberKey: false, groundingTool: 'none' });
     clearLocalData();
     expect(local.getItem('locus_config')).toBeNull();
     expect(session.getItem('locus_session_key')).toBeNull();

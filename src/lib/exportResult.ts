@@ -40,6 +40,7 @@ function formatUtc(iso: string): string {
 }
 
 function groundingLabel(result: GeolocationResult): string {
+  if (result.groundingTool === 'none') return 'No external search';
   return result.groundingTool === 'search' ? 'Google Search' : 'Google Maps';
 }
 

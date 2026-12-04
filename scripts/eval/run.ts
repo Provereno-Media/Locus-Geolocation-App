@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { DEFAULT_MODEL, hasValidKeyChars, isRetiredModel, isSearchOnlyModel, normalizeApiKey } from '../../src/services/config';
+import { DEFAULT_GROUNDING, DEFAULT_MODEL, groundingToolsForModel, hasValidKeyChars, isGroundingTool, isRetiredModel, normalizeApiKey } from '../../src/services/config';
 import { DirectGeminiProvider } from '../../src/services/geo/directGeminiProvider';
 import { LocusError } from '../../src/services/geo/errors';
 import { buildGeolocationPrompt } from '../../src/services/geo/prompt';
@@ -18,7 +18,7 @@ const USAGE = `Usage: npm run eval -- --data <locus-eval dir> [options]
 
   --data <dir>       locus-eval checkout (or LOCUS_EVAL_DIR)
   --model <id>       Gemini model (default ${DEFAULT_MODEL})
-  --tool maps|search grounding tool (default maps, as in the app)
+  --tool none|search|maps  search mode (default none, as in the app)
   --repeat <n>       runs per image (default 1)
   --only <ids>       comma-separated ids, e.g. e001,e004
   --label <name>     variant name in the results file (default <model>-<tool>)
@@ -62,7 +62,7 @@ async function main(): Promise<number> {
     options: {
       data: { type: 'string' },
       model: { type: 'string', default: DEFAULT_MODEL },
-      tool: { type: 'string', default: 'maps' },
+      tool: { type: 'string', default: DEFAULT_GROUNDING },
       repeat: { type: 'string', default: '1' },
       only: { type: 'string' },
       label: { type: 'string' },
@@ -78,19 +78,19 @@ async function main(): Promise<number> {
   }
 
   if (isRetiredModel(values.model)) {
-    console.error('Gemini 2.5 Flash was retired. Pass an available model explicitly with --model.');
+    console.error('This model was retired. Pass an available model explicitly with --model.');
     return 2;
   }
 
   const dataDir = values.data ?? process.env.LOCUS_EVAL_DIR;
   const tool = values.tool;
   const repeat = Number(values.repeat);
-  if (!dataDir || (tool !== 'maps' && tool !== 'search') || !Number.isInteger(repeat) || repeat < 1) {
+  if (!dataDir || !isGroundingTool(tool) || !Number.isInteger(repeat) || repeat < 1) {
     console.error(USAGE);
     return 2;
   }
-  if (isSearchOnlyModel(values.model) && tool === 'maps') {
-    console.error('Gemini 2.5 Flash-Lite uses --tool search in LOCUS.');
+  if (!groundingToolsForModel(values.model).includes(tool)) {
+    console.error('This model and search mode are incompatible in LOCUS.');
     return 2;
   }
 

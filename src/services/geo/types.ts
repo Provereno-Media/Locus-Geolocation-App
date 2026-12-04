@@ -1,5 +1,5 @@
 export type AnalysisMode = 'visual' | 'satellite' | 'flora';
-export type GroundingTool = 'search' | 'maps';
+export type GroundingTool = 'none' | 'search' | 'maps';
 
 export interface Coordinates {
   lat: number;

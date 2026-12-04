@@ -1,5 +1,5 @@
 import { GoogleGenAI, type GenerateContentResponse, type GroundingMetadata } from '@google/genai';
-import { getConfig, hasValidKeyChars, isRetiredModel, isSearchOnlyModel, type LocusConfig } from '../config';
+import { getConfig, groundingToolsForModel, hasValidKeyChars, isRetiredModel, type LocusConfig } from '../config';
 import { LocusError, mapGeminiError } from './errors';
 import { extractGrounding } from './grounding';
 import { buildChatSystemInstruction, buildGeolocationPrompt } from './prompt';
@@ -59,7 +59,7 @@ export class DirectGeminiProvider implements GeoProvider {
 
   async analyzeImage(input: AnalyzeImageInput): Promise<GeolocationResult> {
     const { apiKey, modelName } = this.requireConfig();
-    if (isSearchOnlyModel(modelName) && input.groundingTool === 'maps') {
+    if (!groundingToolsForModel(modelName).includes(input.groundingTool)) {
       throw new LocusError('MODEL_TOOL_UNAVAILABLE');
     }
     try {
@@ -191,7 +191,9 @@ export class DirectGeminiProvider implements GeoProvider {
           // A3: JSON mode (responseMimeType) together with Google Maps grounding is not
           // documented as supported. We rely on the prompt plus tolerant parsing and
           // schema validation instead. Re-evaluate after a live test with a real key.
-          tools: [input.groundingTool === 'maps' ? { googleMaps: {} } : { googleSearch: {} }],
+          ...(input.groundingTool !== 'none' && {
+            tools: [input.groundingTool === 'maps' ? { googleMaps: {} } : { googleSearch: {} }],
+          }),
           thinkingConfig: { includeThoughts: true },
         },
       });

@@ -12,7 +12,7 @@ import { loadManifest, mimeTypeOf, type EvalItem } from './manifest';
 import { formatSummary, scoreAttempt, summarize, type Attempt } from './metrics';
 
 /** Errors after which further requests would fail the same way or keep spending quota. */
-const FATAL_ERRORS = new Set(['NO_KEY', 'BAD_KEY', 'AUTH', 'QUOTA', 'GROUNDING_QUOTA', 'REGION', 'MODEL_UNAVAILABLE', 'MODEL_RETIRED']);
+const FATAL_ERRORS = new Set(['NO_KEY', 'BAD_KEY', 'AUTH', 'KEY_RESTRICTED', 'PERMISSION', 'QUOTA', 'GROUNDING_QUOTA', 'GROUNDING_UNAVAILABLE', 'MODEL_TOOL_UNAVAILABLE', 'REGION', 'MODEL_UNAVAILABLE', 'MODEL_RETIRED']);
 
 const USAGE = `Usage: npm run eval -- --data <locus-eval dir> [options]
 

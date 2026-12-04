@@ -2,6 +2,10 @@ export type LocusErrorCode =
   | 'NO_KEY'
   | 'BAD_KEY'
   | 'AUTH'
+  | 'KEY_RESTRICTED'
+  | 'PERMISSION'
+  | 'GROUNDING_UNAVAILABLE'
+  | 'SERVICE_UNAVAILABLE'
   | 'QUOTA'
   | 'GROUNDING_QUOTA'
   | 'REGION'
@@ -18,9 +22,13 @@ const MESSAGES: Record<LocusErrorCode, string> = {
   NO_KEY: 'Gemini API key is not set. Open Settings to add your key.',
   BAD_KEY: 'The API key contains invalid characters. Open Settings, clear the key field and paste the key again.',
   AUTH: 'Gemini rejected the API key. Check the key in Settings.',
-  QUOTA: 'Gemini rate limit or quota exceeded. Try again later or use another key.',
+  KEY_RESTRICTED: 'Google blocked this key for this site or API. Check the key restrictions in Google Cloud.',
+  PERMISSION: 'Google denied access. Check the permissions and Gemini API settings for your project.',
+  GROUNDING_UNAVAILABLE: 'Google did not allow external search for this model or project. Check billing and tool access.',
+  SERVICE_UNAVAILABLE: 'Google Gemini is temporarily unavailable. Try again later.',
+  QUOTA: 'Google limited this request. Check the project’s rate, quota and billing in Google AI Studio.',
   GROUNDING_QUOTA:
-    'Google refused Search/Maps grounding. Check your project billing and grounding limits in Google AI Studio.',
+    'Google reported a Search or Maps quota limit. Check grounding limits in Google AI Studio.',
   REGION: 'Gemini API is not available in your region.',
   MODEL_SELECTION_REQUIRED: 'Choose a Gemini model in Settings before making a request.',
   MODEL_TOOL_UNAVAILABLE: 'The selected model does not support this search mode in LOCUS. Choose an available mode or model.',
@@ -52,7 +60,7 @@ function statusOf(error: unknown): number | undefined {
   return undefined;
 }
 
-export function mapGeminiError(error: unknown): LocusError {
+export function mapGeminiError(error: unknown, withGrounding = false): LocusError {
   if (error instanceof LocusError) return error;
 
   const message = error instanceof Error ? error.message : String(error);
@@ -65,8 +73,16 @@ export function mapGeminiError(error: unknown): LocusError {
   if (text.includes('location is not supported') || text.includes('user location')) {
     return new LocusError('REGION', message);
   }
-  if (status === 429 || text.includes('resource_exhausted') || text.includes('quota')) {
-    return new LocusError('QUOTA', message);
+  if (/api_key_(?:http_referrer|service|ip_address|android_app|ios_app)_blocked|referer.*blocked/.test(text)) {
+    return new LocusError('KEY_RESTRICTED', message);
+  }
+  const mentionsGrounding = /grounding|google[_ ]?(?:search|maps)/.test(text);
+  if (status === 429 || text.includes('resource_exhausted')) {
+    return new LocusError(withGrounding && mentionsGrounding ? 'GROUNDING_QUOTA' : 'QUOTA', message);
+  }
+  if (withGrounding && (mentionsGrounding || /(?:enable|requires?) billing|billing (?:is )?disabled/.test(text)) &&
+      (status === 400 || status === 403 || text.includes('failed_precondition'))) {
+    return new LocusError('GROUNDING_UNAVAILABLE', message);
   }
   if (text.includes('no longer available')) {
     return new LocusError('MODEL_RETIRED', message);
@@ -75,12 +91,13 @@ export function mapGeminiError(error: unknown): LocusError {
     return new LocusError('MODEL_UNAVAILABLE', message);
   }
   if (status === 403 || text.includes('permission_denied')) {
-    return new LocusError('AUTH', message);
+    return new LocusError('PERMISSION', message);
   }
+  if (status === 502 || status === 503 || status === 504) return new LocusError('SERVICE_UNAVAILABLE', message);
   if (error instanceof TypeError && text.includes('iso-8859-1')) {
     return new LocusError('BAD_KEY', message);
   }
-  if (error instanceof TypeError && text.includes('fetch')) {
+  if (error instanceof TypeError && /fetch|network|load failed/.test(text)) {
     return new LocusError('NETWORK', message);
   }
   return new LocusError('UNKNOWN', message);

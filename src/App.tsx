@@ -108,7 +108,7 @@ function mimeTypeOf(dataUrl: string): string {
 function isKeyRelated(err: unknown): boolean {
   return (
     err instanceof LocusError &&
-    (err.code === 'AUTH' || err.code === 'BAD_KEY' || err.code === 'QUOTA' || err.code === 'GROUNDING_QUOTA' || err.code === 'MODEL_UNAVAILABLE' || err.code === 'MODEL_RETIRED')
+    (['AUTH', 'BAD_KEY', 'KEY_RESTRICTED', 'PERMISSION', 'QUOTA', 'GROUNDING_QUOTA', 'GROUNDING_UNAVAILABLE', 'MODEL_UNAVAILABLE', 'MODEL_RETIRED'].includes(err.code))
   );
 }
 
@@ -119,7 +119,7 @@ function keyHint(key: string): string {
 
 function errorMessage(err: unknown): string {
   if (err instanceof LocusError) {
-    const showDetail = (err.code === 'UNKNOWN' || err.code === 'PARSE' || err.code === 'NETWORK') && err.detail;
+    const showDetail = err.code === 'NETWORK' && err.detail;
     return showDetail ? `${err.message} (${err.detail!.slice(0, 300)})` : err.message;
   }
   return err instanceof Error ? err.message : 'Analysis failed. Please try again.';
@@ -185,6 +185,7 @@ export default function App() {
   const [result, setResult] = useState<GeolocationResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [errorNeedsKey, setErrorNeedsKey] = useState(false);
+  const [canRetryWithoutSearch, setCanRetryWithoutSearch] = useState(false);
   const [mapCenter, setMapCenter] = useState<[number, number]>([0, 0]);
   const [mapZoom, setMapZoom] = useState(13);
   const [tempMarker, setTempMarker] = useState<[number, number] | null>(null);
@@ -221,6 +222,26 @@ export default function App() {
   const [rememberKeyInput, setRememberKeyInput] = useState(config.rememberKey);
   const [showKey, setShowKey] = useState(false);
   const [keyInputError, setKeyInputError] = useState<string | null>(null);
+  const [modelCheck, setModelCheck] = useState<{ pending?: boolean; message?: string; error?: boolean }>({});
+  const modelCheckId = useRef(0);
+
+  const resetModelCheck = () => {
+    modelCheckId.current++;
+    setModelCheck({});
+  };
+
+  const checkModel = async () => {
+    const id = ++modelCheckId.current;
+    setModelCheck({ pending: true });
+    try {
+      await getGeoProvider().checkModelAccess(normalizeApiKey(apiKeyInput), selectedModel);
+      if (id === modelCheckId.current) {
+        setModelCheck({ message: 'The Gemini API returned this model for the key. Search and Maps access is checked when you run an analysis.' });
+      }
+    } catch (err) {
+      if (id === modelCheckId.current) setModelCheck({ message: errorMessage(err), error: true });
+    }
+  };
 
   const openSettings = () => {
     setApiKeyInput(config.apiKey);
@@ -229,6 +250,7 @@ export default function App() {
     setRememberKeyInput(config.rememberKey);
     setShowKey(false);
     setKeyInputError(null);
+    resetModelCheck();
     setIsSettingsOpen(true);
   };
 
@@ -331,21 +353,22 @@ export default function App() {
     disabled: !config.apiKey || isAnalyzing,
   } as any);
 
-  const handleAnalyze = async () => {
+  const handleAnalyze = async (tool = groundingTool) => {
     if (!config.apiKey || needsModel) {
       openSettings();
       return;
     }
-    if (!image) return;
+    if (!image || isAnalyzing) return;
     const requestImage = image;
     setIsAnalyzing(true);
     setError(null);
+    setCanRetryWithoutSearch(false);
     try {
       const res = await getGeoProvider().analyzeImage({
         base64Data: image.split(',')[1],
         mimeType: file?.type || mimeTypeOf(image),
         mode: analysisMode,
-        groundingTool,
+        groundingTool: tool,
       });
       // The user may have replaced or cleared the image while the request was running.
       if (currentImageRef.current !== requestImage) return;
@@ -364,11 +387,16 @@ export default function App() {
       if (currentImageRef.current === requestImage) {
         setError(errorMessage(err));
         setErrorNeedsKey(isKeyRelated(err));
+        setCanRetryWithoutSearch(tool !== 'none' && err instanceof LocusError &&
+          ['QUOTA', 'GROUNDING_QUOTA', 'GROUNDING_UNAVAILABLE', 'MODEL_TOOL_UNAVAILABLE'].includes(err.code));
       }
     } finally {
       setIsAnalyzing(false);
     }
   };
+
+  const currentResultMatchesSelection = result?.model === config.modelName &&
+    result.mode === analysisMode && result.groundingTool === groundingTool;
 
   const loadHistoryItem = (item: HistoryItem) => {
     setImage(item.image);
@@ -584,11 +612,11 @@ export default function App() {
               </button>
             )}
             <button 
-              disabled={!image || isAnalyzing || !!result}
-              onClick={handleAnalyze}
+              disabled={!image || isAnalyzing || currentResultMatchesSelection}
+              onClick={() => void handleAnalyze()}
               className={`
                 px-4 md:px-6 py-1.5 rounded-full text-xs md:text-sm font-medium whitespace-nowrap transition-all
-                ${image && !result && !isAnalyzing 
+                ${image && !currentResultMatchesSelection && !isAnalyzing
                   ? 'bg-cyan-600 hover:bg-cyan-500 text-white shadow-[0_0_15px_rgba(8,145,178,0.3)]' 
                   : 'bg-white/5 text-gray-500 border border-white/10 cursor-not-allowed'}
               `}
@@ -1105,6 +1133,9 @@ export default function App() {
                           </button>
                         ))}
                      </div>
+                     {groundingTool !== 'none' && (
+                       <p className="text-[10px] text-amber-400/90">Google applies grounding quotas and may bill for this mode.</p>
+                     )}
                   </div>
 
                </div>
@@ -1224,14 +1255,24 @@ export default function App() {
                     animate={{ y: 0, opacity: 1 }}
                     className="mt-6 px-4 py-2 bg-red-950/40 border border-red-500/40 rounded text-xs text-red-400 font-mono max-w-lg"
                   >
-                    SYS_ERR: {error}
+                    <p role="alert">{error}</p>
+                    {canRetryWithoutSearch && (
+                      <button
+                        type="button"
+                        disabled={isAnalyzing}
+                        onClick={() => void handleAnalyze('none')}
+                        className="mt-2 block text-cyan-400 hover:underline disabled:opacity-50"
+                      >
+                        Retry without external search
+                      </button>
+                    )}
                     {errorNeedsKey && (
                       <button
                         type="button"
                         onClick={openSettings}
                         className="mt-2 flex items-center gap-1.5 text-cyan-400 hover:text-cyan-300 hover:underline"
                       >
-                        <Key className="w-3 h-3" /> Change API key{config.apiKey && ` (current ${keyHint(config.apiKey)})`}
+                        <Key className="w-3 h-3" /> Open Settings{config.apiKey && ` (key ${keyHint(config.apiKey)})`}
                       </button>
                     )}
                   </motion.div>
@@ -1440,7 +1481,7 @@ export default function App() {
                       <input 
                         type={showKey ? 'text' : 'password'}
                         value={apiKeyInput}
-                        onChange={e => { setApiKeyInput(e.target.value); setKeyInputError(null); }}
+                        onChange={e => { setApiKeyInput(e.target.value); setKeyInputError(null); resetModelCheck(); }}
                         placeholder="AIzaSy..."
                         autoComplete="off"
                         spellCheck={false}
@@ -1458,7 +1499,7 @@ export default function App() {
                         {apiKeyInput && (
                           <button
                             type="button"
-                            onClick={() => { setApiKeyInput(''); setKeyInputError(null); }}
+                            onClick={() => { setApiKeyInput(''); setKeyInputError(null); resetModelCheck(); }}
                             className="p-1 text-gray-500 hover:text-red-400"
                             title="Clear field to paste another key"
                           >
@@ -1505,6 +1546,7 @@ export default function App() {
                       onChange={e => {
                         const model = e.target.value;
                         setSelectedModel(model);
+                        resetModelCheck();
                         if (!groundingToolsForModel(model).includes(selectedGrounding)) {
                           setSelectedGrounding(DEFAULT_GROUNDING);
                         }
@@ -1516,6 +1558,17 @@ export default function App() {
                         <option key={m.id} value={m.id}>{m.label}</option>
                       ))}
                     </select>
+                    <button
+                      type="button"
+                      disabled={!isKnownModel(selectedModel) || !apiKeyInput.trim() || modelCheck.pending}
+                      onClick={() => void checkModel()}
+                      className="text-xs font-medium text-cyan-400 hover:underline disabled:opacity-50"
+                    >
+                      {modelCheck.pending ? 'Checking model…' : 'Check model access'}
+                    </button>
+                    {modelCheck.message && (
+                      <p role="status" className={modelCheck.error ? 'text-xs text-red-400' : 'text-xs text-gray-300'}>{modelCheck.message}</p>
+                    )}
                     <label htmlFor="search-mode" className="text-[10px] font-mono font-bold uppercase tracking-widest text-gray-500 block">
                       Search Mode
                     </label>
@@ -1580,6 +1633,7 @@ export default function App() {
                       if (savedConfig.apiKey !== config.apiKey || savedConfig.modelName !== config.modelName || savedConfig.groundingTool !== groundingTool) {
                         setError(null);
                         setErrorNeedsKey(false);
+                        setCanRetryWithoutSearch(false);
                       }
                       setConfig(savedConfig);
                       setIsSettingsOpen(false);

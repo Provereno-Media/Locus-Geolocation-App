@@ -9,11 +9,12 @@ const generateContentStream = vi.fn(async (params: any) => {
   })();
 });
 const chatsCreate = vi.fn();
+const modelGet = vi.fn();
 const ctorArgs: unknown[] = [];
 
 vi.mock('@google/genai', () => ({
   GoogleGenAI: class {
-    models = { generateContent, generateContentStream };
+    models = { get: modelGet, generateContentStream };
     chats = { create: chatsCreate };
     constructor(opts: unknown) {
       ctorArgs.push(opts);
@@ -42,6 +43,7 @@ beforeEach(() => {
   generateContent.mockReset();
   generateContentStream.mockClear();
   chatsCreate.mockReset();
+  modelGet.mockReset();
   ctorArgs.length = 0;
 });
 
@@ -94,17 +96,10 @@ describe('DirectGeminiProvider', () => {
     expect(r.model).toBe('gemini-3.8-flash');
   });
 
-  it('retries once when the answer cannot be parsed', async () => {
-    generateContent.mockResolvedValueOnce(answer('not json')).mockResolvedValueOnce(answer(good));
-    const r = await provider().analyzeImage(input);
-    expect(generateContent).toHaveBeenCalledTimes(2);
-    expect(r.locationName).toBe('Tallinn');
-  });
-
-  it('gives up with PARSE after two unreadable answers', async () => {
-    generateContent.mockResolvedValue(answer('still not json'));
+  it('returns a parse error without automatically running another analysis', async () => {
+    generateContent.mockResolvedValue(answer('not json'));
     await expect(provider().analyzeImage(input)).rejects.toMatchObject({ code: 'PARSE' });
-    expect(generateContent).toHaveBeenCalledTimes(2);
+    expect(generateContent).toHaveBeenCalledTimes(1);
   });
 
   it('reports an empty answer as BLOCKED without retrying', async () => {
@@ -160,20 +155,27 @@ describe('DirectGeminiProvider', () => {
     expect(generateContentStream).not.toHaveBeenCalled();
   });
 
-  it('reports a grounding-only quota error when a plain request passes', async () => {
-    generateContent
-      .mockRejectedValueOnce(Object.assign(new Error('You exceeded your current quota'), { status: 429 }))
-      .mockResolvedValueOnce({ text: 'pong' });
-    await expect(provider().analyzeImage(input)).rejects.toMatchObject({ code: 'GROUNDING_QUOTA' });
-    const probe = generateContent.mock.calls[1][0];
-    expect(probe.config?.tools).toBeUndefined();
-    expect(probe.model).toBe('gemini-3.8-flash');
+  it.each([
+    ['Quota exceeded for Google Maps grounding', 'GROUNDING_QUOTA'],
+    ['You exceeded your current quota', 'QUOTA'],
+  ])('reports 429 without a follow-up request: %s', async (message, code) => {
+    generateContent.mockRejectedValue(Object.assign(new Error(message), { status: 429 }));
+    await expect(provider().analyzeImage(input)).rejects.toMatchObject({ code });
+    expect(generateContent).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the quota error when a plain request also fails', async () => {
-    generateContent.mockRejectedValue(Object.assign(new Error('You exceeded your current quota'), { status: 429 }));
-    await expect(provider().analyzeImage(input)).rejects.toMatchObject({ code: 'QUOTA' });
-    expect(generateContent).toHaveBeenCalledTimes(2);
+  it('checks model metadata using the draft key and makes no generation request', async () => {
+    modelGet.mockResolvedValue({ supportedActions: ['generateContent'] });
+    await expect(provider().checkModelAccess('draft-key', 'gemini-3.6-flash')).resolves.toBeUndefined();
+    expect(modelGet).toHaveBeenCalledWith(expect.objectContaining({ model: 'gemini-3.6-flash' }));
+    expect(ctorArgs).toEqual([{ apiKey: 'draft-key' }]);
+    expect(generateContentStream).not.toHaveBeenCalled();
+  });
+
+  it('surfaces an unavailable model in the key check', async () => {
+    modelGet.mockRejectedValue(Object.assign(new Error('model not found'), { status: 404 }));
+    await expect(provider().checkModelAccess('draft-key', 'gemini-3.6-flash')).rejects.toMatchObject({ code: 'MODEL_UNAVAILABLE' });
+    expect(generateContentStream).not.toHaveBeenCalled();
   });
 
   it('does not probe on other errors', async () => {

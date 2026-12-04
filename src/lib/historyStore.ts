@@ -1,5 +1,6 @@
 import { HISTORY_KEY } from '../services/config';
 import { normalizeStoredResult, type GeolocationResult } from '../services/geo';
+import { groundingStatus } from '../services/geo/grounding';
 
 export interface HistoryItem {
   id: string;
@@ -145,7 +146,11 @@ export const HISTORY_EXPORT_FORMAT = 'locus-history';
 
 /** Backup file with the analyses and their images, newest first. */
 export function buildHistoryExport(items: HistoryItem[], exportedAt = new Date()): string {
-  return `${JSON.stringify({ format: HISTORY_EXPORT_FORMAT, version: 1, exportedAt: exportedAt.toISOString(), items }, null, 2)}\n`;
+  const records = items.map((item) => ({
+    ...item,
+    result: { ...item.result, groundingStatus: groundingStatus(item.result) },
+  }));
+  return `${JSON.stringify({ format: HISTORY_EXPORT_FORMAT, version: 1, exportedAt: exportedAt.toISOString(), items: records }, null, 2)}\n`;
 }
 
 export interface HistoryImport {

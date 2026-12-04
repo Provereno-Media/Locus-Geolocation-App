@@ -59,6 +59,7 @@ import {
   type LocusConfig,
 } from './services/config';
 import { formatDecimalPair, formatLatitude, formatLongitude } from './lib/coords';
+import { GROUNDING_STATUS_LABELS, groundingStatus } from './services/geo/grounding';
 import { SearchEntryPointFrame } from './components/SearchEntryPointFrame';
 import {
   buildHistoryExport,
@@ -785,6 +786,9 @@ export default function App() {
                       <p className="text-xs text-gray-400 leading-relaxed italic">
                         {result ? result.description : 'Connect a visual source to begin geolocation heuristics analysis.'}
                       </p>
+                      {result && (
+                        <p className="text-[11px] font-medium text-amber-300">{GROUNDING_STATUS_LABELS[groundingStatus(result)]}</p>
+                      )}
                       {result && !isChatOpen && (
                         <button 
                           onClick={() => {
@@ -799,6 +803,39 @@ export default function App() {
                     </div>
                   </section>
 
+                  {/* Verification Sources */}
+                  {result?.sources && result.sources.length > 0 && (
+                    <section className="space-y-3">
+                      <h3 className="text-[10px] uppercase tracking-widest text-gray-500 font-bold">Sources returned by Google</h3>
+                      <div className="space-y-2">
+                        {result.sources.map((source, i) => (
+                          <a
+                            key={i}
+                            href={source.uri}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => handleSourceClick(source, e)}
+                            className={`flex items-center justify-between p-3 rounded bg-white/2 border transition-all cursor-pointer group ${source.type === 'maps' ? 'border-cyan-500/20 bg-cyan-950/10' : 'border-white/5 hover:border-cyan-500/40 hover:bg-cyan-500/5'}`}
+                          >
+                            <div className="flex items-center gap-2 truncate pr-4">
+                              {source.type === 'maps' ? (
+                                <MapIcon className="w-3 h-3 text-cyan-500 shrink-0" />
+                              ) : (
+                                <Globe className="w-3 h-3 text-gray-500 group-hover:text-cyan-500 shrink-0" />
+                              )}
+                              <span className={`text-[10px] font-medium truncate ${source.type === 'maps' ? 'text-cyan-400' : 'text-gray-400 group-hover:text-cyan-400'}`}>
+                                {source.title}
+                              </span>
+                            </div>
+                            {source.type === 'maps' && (
+                              <span translate="no" className="mr-2 shrink-0 text-[9px] text-gray-400">Google Maps</span>
+                            )}
+                            <ExternalLink className={`w-3 h-3 shrink-0 ${source.type === 'maps' ? 'text-cyan-600' : 'text-gray-600 group-hover:text-cyan-600'}`} />
+                          </a>
+                        ))}
+                      </div>
+                    </section>
+                  )}
                   {/* Search queries: executed (from grounding metadata) vs. claimed by the model */}
                   {result && result.groundingQueries.length > 0 && (
                     <section className="space-y-3">
@@ -900,36 +937,6 @@ export default function App() {
                     </div>
                   </section>
 
-                  {/* Verification Sources */}
-                  {result?.sources && result.sources.length > 0 && (
-                    <section className="space-y-3">
-                      <label className="text-[10px] uppercase tracking-widest text-gray-500 font-bold block">Verification Sources</label>
-                      <div className="space-y-2">
-                        {result.sources.map((source, i) => (
-                          <a 
-                            key={i} 
-                            href={source.uri} 
-                            target="_blank" 
-                            rel="noopener noreferrer"
-                            onClick={(e) => handleSourceClick(source, e)}
-                            className={`flex items-center justify-between p-3 rounded bg-white/2 border transition-all cursor-pointer group ${source.type === 'maps' ? 'border-cyan-500/20 bg-cyan-950/10' : 'border-white/5 hover:border-cyan-500/40 hover:bg-cyan-500/5'}`}
-                          >
-                            <div className="flex items-center gap-2 truncate pr-4">
-                              {source.type === 'maps' ? (
-                                <MapIcon className="w-3 h-3 text-cyan-500 shrink-0" />
-                              ) : (
-                                <Globe className="w-3 h-3 text-gray-500 group-hover:text-cyan-500 shrink-0" />
-                              )}
-                              <span className={`text-[10px] font-medium truncate ${source.type === 'maps' ? 'text-cyan-400' : 'text-gray-400 group-hover:text-cyan-400'}`}>
-                                {source.title}
-                              </span>
-                            </div>
-                            <ExternalLink className={`w-3 h-3 shrink-0 ${source.type === 'maps' ? 'text-cyan-600' : 'text-gray-600 group-hover:text-cyan-600'}`} />
-                          </a>
-                        ))}
-                      </div>
-                    </section>
-                  )}
                 </motion.div>
               ) : (
                 <motion.div 
@@ -1012,6 +1019,7 @@ export default function App() {
                               <span className="text-[9px] text-cyan-600 font-mono">{item.result.coordinates ? `${(item.result.confidence * 100).toFixed(0)}% (model)` : 'NOT DETERMINED'}</span>
                               <span className="text-[9px] text-gray-600 font-mono">{new Date(item.timestamp).toLocaleDateString()}</span>
                             </div>
+                            <p className="mt-1 text-[9px] text-gray-400">{GROUNDING_STATUS_LABELS[groundingStatus(item.result)]}</p>
                           </div>
                           <button 
                             onClick={(e) => deleteHistoryItem(item.id, e)}

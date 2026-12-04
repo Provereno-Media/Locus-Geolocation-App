@@ -61,6 +61,7 @@ describe('buildMarkdownReport', () => {
     expect(md).toContain('not an established fact');
     expect(md).toContain(`59.436960, 24.753530 (59°26'13.1"N 24°45'12.7"E)`);
     expect(md).toContain('- **Model confidence:** 72%');
+    expect(md).toContain('Google returned sources');
     expect(md).toContain('- **Analysed:** 2026-10-17 09:30 UTC');
     expect(md).toContain(ctx.imageSha256);
     expect(md).toContain('1. [Tallinn \\[guide\\]](<https://example.org/a>) — web');
@@ -83,6 +84,18 @@ describe('buildMarkdownReport', () => {
     expect(buildMarkdownReport(result({ modelFallbackFrom: 'gemini-3.8-flash' }), ctx)).toContain(
       'gemini-3.6-flash (fallback from gemini-3.8-flash)',
     );
+  });
+});
+
+describe('exports report source status consistently', () => {
+  it.each([
+    ['none', 'image-only', 'Hypothesis based on the image'],
+    ['search', 'no-sources', 'Search requested, no sources returned'],
+  ] as const)('reports %s without sources', (groundingTool, status, label) => {
+    const value = result({ groundingTool, sources: [] });
+    expect(buildMarkdownReport(value, ctx)).toContain(label);
+    expect(buildKml(value, ctx)).toContain(`<Data name="groundingStatus"><value>${status}</value></Data>`);
+    expect(JSON.parse(buildGeoJson(value, ctx)!).features[0].properties.groundingStatus).toBe(status);
   });
 });
 

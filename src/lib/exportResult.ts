@@ -1,3 +1,4 @@
+import { GROUNDING_STATUS_LABELS, groundingStatus } from '../services/geo/grounding';
 import type { Coordinates, GeolocationResult } from '../services/geo/types';
 import { formatDecimalPair, formatDms } from './coords';
 
@@ -78,6 +79,7 @@ export function buildMarkdownReport(result: GeolocationResult, ctx: ExportContex
     `- **Model confidence:** ${Math.round(result.confidence * 100)}%`,
     `- **Analysed:** ${formatUtc(result.analyzedAt)}`,
     `- **Model:** ${modelLabel(result)}; grounding: ${groundingLabel(result)}; mode: ${result.mode}`,
+    `- **Source status:** ${GROUNDING_STATUS_LABELS[groundingStatus(result)]}`,
     `- **Image SHA-256:** \`${ctx.imageSha256}\``,
   ];
 
@@ -126,6 +128,7 @@ function xml(text: string): string {
 function plainDescription(result: GeolocationResult): string {
   return [
     CAVEAT,
+    GROUNDING_STATUS_LABELS[groundingStatus(result)],
     `Model confidence: ${Math.round(result.confidence * 100)}%.`,
     result.evidence.length > 0 ? `Evidence: ${result.evidence.map(inline).join('; ')}` : '',
   ]
@@ -141,6 +144,7 @@ export function buildKml(result: GeolocationResult, ctx: ExportContext): string 
     ['confidence', result.confidence.toFixed(2)],
     ['model', modelLabel(result)],
     ['grounding', groundingLabel(result)],
+    ['groundingStatus', groundingStatus(result)],
     ['analyzedAt', result.analyzedAt],
     ['imageSha256', ctx.imageSha256],
   ];
@@ -178,6 +182,7 @@ export function buildGeoJson(result: GeolocationResult, ctx: ExportContext): str
       model: result.model,
       modelFallbackFrom: result.modelFallbackFrom ?? null,
       grounding: result.groundingTool,
+      groundingStatus: groundingStatus(result),
       mode: result.mode,
       analyzedAt: result.analyzedAt,
       imageSha256: ctx.imageSha256,

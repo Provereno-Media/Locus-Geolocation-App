@@ -214,7 +214,27 @@ describe('DirectGeminiProvider', () => {
     ] as never);
     expect(r.text).toBe('{"locationName":"Tallinn"}');
     expect(r.finishReason).toBe('STOP');
-    expect(r.groundingMetadata).toEqual({ webSearchQueries: ['q'] });
+    expect(r.groundingMetadata).toEqual([{ webSearchQueries: ['q'] }]);
+  });
+
+  it('keeps sources and suggestions from earlier streamed chunks', async () => {
+    generateContentStream.mockImplementationOnce(async () => (async function* () {
+      yield answer(good, {
+        webSearchQueries: ['town hall', 'Tallinn'],
+        groundingChunks: [{ web: { uri: 'https://example.org/place', title: 'Town Hall' } }],
+        searchEntryPoint: { renderedContent: '<a href="https://example.org/">Town Hall</a>' },
+      });
+      yield answer('', {
+        webSearchQueries: ['Tallinn', 'Raekoja plats'],
+        groundingChunks: [{ web: { uri: 'https://example.org/place', title: 'Town Hall' } }],
+      });
+      yield answer('', {});
+    })());
+
+    const result = await provider().analyzeImage({ ...input, groundingTool: 'search' });
+    expect(result.groundingQueries).toEqual(['town hall', 'Tallinn', 'Raekoja plats']);
+    expect(result.sources).toEqual([{ uri: 'https://example.org/place', title: 'Town Hall', type: 'web' }]);
+    expect(result.searchEntryPointHtml).toContain('Town Hall');
   });
 
   it('reports how long a dropped connection lasted', async () => {

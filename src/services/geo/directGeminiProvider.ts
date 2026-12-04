@@ -18,7 +18,7 @@ type ProviderConfig = Pick<LocusConfig, 'apiKey' | 'modelName'>;
 interface CollectedAnswer {
   text: string;
   finishReason?: string;
-  groundingMetadata?: GroundingMetadata;
+  groundingMetadata: GroundingMetadata[];
 }
 
 /**
@@ -28,7 +28,7 @@ interface CollectedAnswer {
 export function collectAnswer(chunks: GenerateContentResponse[]): CollectedAnswer {
   let text = '';
   let finishReason: string | undefined;
-  let groundingMetadata: GroundingMetadata | undefined;
+  const groundingMetadata: GroundingMetadata[] = [];
   for (const chunk of chunks) {
     const candidate = chunk.candidates?.[0];
     const parts = candidate?.content?.parts;
@@ -38,7 +38,7 @@ export function collectAnswer(chunks: GenerateContentResponse[]): CollectedAnswe
       text += chunk.text;
     }
     if (candidate?.finishReason) finishReason = candidate.finishReason;
-    if (candidate?.groundingMetadata) groundingMetadata = candidate.groundingMetadata;
+    if (candidate?.groundingMetadata) groundingMetadata.push(candidate.groundingMetadata);
   }
   return { text, finishReason, groundingMetadata };
 }
@@ -136,11 +136,11 @@ export class DirectGeminiProvider implements GeoProvider {
     const parsed = parseModelGeolocation(text);
     if (!parsed.ok) throw new LocusError('PARSE', parsed.error);
 
-    const grounding = extractGrounding(groundingMetadata);
+    const grounding = extractGrounding(input.groundingTool === 'none' ? [] : groundingMetadata);
     const { searchQueriesExecuted, ...data } = parsed.data;
     return {
       ...data,
-      modelReportedQueries: searchQueriesExecuted,
+      modelReportedQueries: input.groundingTool === 'none' ? [] : searchQueriesExecuted,
       groundingQueries: grounding.groundingQueries,
       sources: grounding.sources,
       searchEntryPointHtml: grounding.searchEntryPointHtml,

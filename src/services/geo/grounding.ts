@@ -1,5 +1,16 @@
 import type { GroundingMetadata } from '@google/genai';
-import type { GroundingSource } from './types';
+import type { GeolocationResult, GroundingSource } from './types';
+
+export const GROUNDING_STATUS_LABELS = {
+  'image-only': 'Hypothesis based on the image',
+  'no-sources': 'Search requested, no sources returned',
+  'sources-returned': 'Google returned sources',
+} as const;
+
+export function groundingStatus(result: Pick<GeolocationResult, 'groundingTool' | 'sources'>): keyof typeof GROUNDING_STATUS_LABELS {
+  if (result.groundingTool === 'none') return 'image-only';
+  return result.sources.length ? 'sources-returned' : 'no-sources';
+}
 
 export interface GroundingSummary {
   sources: GroundingSource[];
@@ -7,30 +18,29 @@ export interface GroundingSummary {
   searchEntryPointHtml?: string;
 }
 
-export function extractGrounding(metadata: GroundingMetadata | undefined): GroundingSummary {
-  if (!metadata) return { sources: [], groundingQueries: [] };
-
+/** Metadata chunks may describe different parts of the same streamed answer. */
+export function extractGrounding(metadata: GroundingMetadata[]): GroundingSummary {
   const sources: GroundingSource[] = [];
   const seen = new Set<string>();
+  const queries = new Set<string>();
+  let searchEntryPointHtml: string | undefined;
 
-  for (const chunk of metadata.groundingChunks ?? []) {
-    if (chunk.web?.uri && !seen.has(chunk.web.uri)) {
-      seen.add(chunk.web.uri);
-      sources.push({ uri: chunk.web.uri, title: chunk.web.title || chunk.web.uri, type: 'web' });
+  for (const chunk of metadata) {
+    for (const query of chunk.webSearchQueries ?? []) {
+      if (query.trim()) queries.add(query.trim());
     }
-    if (chunk.maps?.uri && !seen.has(chunk.maps.uri)) {
-      seen.add(chunk.maps.uri);
-      sources.push({ uri: chunk.maps.uri, title: chunk.maps.title || 'Google Maps', type: 'maps' });
+    for (const source of chunk.groundingChunks ?? []) {
+      if (source.web?.uri && !seen.has(source.web.uri)) {
+        seen.add(source.web.uri);
+        sources.push({ uri: source.web.uri, title: source.web.title || source.web.uri, type: 'web' });
+      }
+      if (source.maps?.uri && !seen.has(source.maps.uri)) {
+        seen.add(source.maps.uri);
+        sources.push({ uri: source.maps.uri, title: source.maps.title || 'Google Maps', type: 'maps' });
+      }
     }
+    if (chunk.searchEntryPoint?.renderedContent) searchEntryPointHtml = chunk.searchEntryPoint.renderedContent;
   }
 
-  const groundingQueries = Array.from(
-    new Set((metadata.webSearchQueries ?? []).filter((q) => q.trim() !== '')),
-  );
-
-  return {
-    sources,
-    groundingQueries,
-    searchEntryPointHtml: metadata.searchEntryPoint?.renderedContent || undefined,
-  };
+  return { sources, groundingQueries: [...queries], searchEntryPointHtml };
 }

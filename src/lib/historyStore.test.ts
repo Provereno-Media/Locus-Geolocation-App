@@ -112,6 +112,14 @@ describe('history export and import', () => {
     expect(parseHistoryImport(file)).toEqual({ items, skipped: 0 });
   });
 
+  it('exports the source status and preserves the no-search mode on import', () => {
+    const original = item('a', 1);
+    const value = { ...original, result: { ...original.result, groundingTool: 'none' as const } };
+    const backup = buildHistoryExport([value]);
+    expect(JSON.parse(backup).items[0].result.groundingStatus).toBe('image-only');
+    expect(parseHistoryImport(backup).items[0].result.groundingTool).toBe('none');
+  });
+
   it('accepts a bare array of records, such as old localStorage history', () => {
     const imported = parseHistoryImport(JSON.stringify([{ id: 'a', image: 'data:image/png;base64,AAAA', timestamp: 1, result: legacyResult }]));
     expect(imported.items.map((i) => i.id)).toEqual(['a']);

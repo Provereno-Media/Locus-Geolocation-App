@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "eval": "tsx scripts/eval/run.ts",
+    "eval": "node --import tsx scripts/eval/run.ts",
     "clean": "rm -rf dist"
   },
   "dependencies": {

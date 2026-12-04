@@ -80,15 +80,22 @@ npm run eval -- --data ../locus-eval --model gemini-2.5-flash-lite --tool search
 
 Options: `--repeat <n>`, `--only e001,e004`, `--manifest <file>`; `npm run eval -- --help` lists them. Every request uses the key's model and grounding quotas and may be billed according to its tier; `--dry-run` shows the number of requests first. The run stops at errors that would repeat (invalid key, quota, unavailable model).
 
-The report gives the share of answers within 1 / 25 / 200 / 750 / 2500 km and within each image's own radius, the share of correct refusals on images with no answer, calibration of the model's confidence and the number of grounding queries. Errors count as misses. Answers whose grounding sources include provereno.media or the image's published pages are flagged as possible leaks and left out of the accuracy figures. Results are saved to `<data>/runs/`, as they may contain text read from the images.
+The report gives the share of answers within 1 / 25 / 200 / 750 / 2500 km and within each image's own radius, the share of correct refusals on images with no answer, calibration of the model's confidence and the number of grounding queries. Errors count as misses. The source rate is calculated over successful responses in Search or Maps mode. The report also includes mean elapsed time. Answers whose grounding sources include provereno.media or the image's published pages are flagged as possible leaks and left out of the accuracy figures. Results are saved to `<data>/runs/`, as they may contain text read from the images.
 
 Node's `fetch` ignores `HTTPS_PROXY`; behind a proxy, set `NODE_USE_ENV_PROXY=1` (Node 22.21+ or 24.5+).
+
+### Release checks
+
+- With a key from a project without billing, use **No external search**. Upload a public landmark image, verify the image-only status, ask a follow-up, and check History and all exports.
+- With a key from a project with billing, run the same image separately in **Web Search** and **Google Maps**. Check that both return usable Google source links. Run an ambiguous image and an image without identifiable features to check the source status and undetermined-location behavior.
+- Try a key or project without access to a selected search mode. Verify the message and use **Retry without external search**. Verify that the selected search mode survives a page reload.
+- Compare models with the same manifest and tool. Keep the key in the browser or in the evaluation environment. Run the live checks only when release verification is needed so regular CI uses fixtures and no API quota.
 
 ## Deployment
 
 `npm run build` produces a static site in `dist/` with relative asset paths; any static host works, at the domain root or under a sub-path.
 
-**GitHub Pages.** `.github/workflows/deploy-pages.yml` runs typecheck, tests and build on every push to `main` and publishes `dist/`. One-time setup: Settings → Pages → Source: *GitHub Actions*. GitHub Pages cannot send custom HTTP headers, so the CSP below applies only as `<meta>` and `frame-ancestors` is unavailable; the app refuses to render inside a frame instead.
+**GitHub Pages.** `.github/workflows/deploy-pages.yml` checks and builds every push to `main`, publishes `dist/`, then verifies the deployed revision and its JS and CSS. In the fork, enable Actions and select *GitHub Actions* under Settings → Pages → Build and deployment → Source. Use *Run workflow* in Actions to deploy the current `main` after enabling Pages. GitHub Pages cannot send custom HTTP headers, so the CSP below applies only as `<meta>` and `frame-ancestors` is unavailable; the app refuses to render inside a frame instead.
 
 The build injects a Content Security Policy as a `<meta>` tag (`CONTENT_SECURITY_POLICY` in `vite.config.ts`). The host should also send it as an HTTP header, adding `frame-ancestors 'none'`, which browsers ignore in `<meta>`:
 

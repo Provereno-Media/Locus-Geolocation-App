@@ -108,7 +108,7 @@ async function main(): Promise<number> {
 
   const model = values.model;
   const label = values.label ?? `${model}-${tool}`;
-  console.log(`Items: ${items.length} (${countBy(items)}); ${items.length * repeat} requests to ${model} with ${tool} grounding`);
+  console.log(`Items: ${items.length} (${countBy(items)}); ${items.length * repeat} requests to ${model} (search mode: ${tool})`);
   if (values['dry-run']) return 0;
 
   const apiKey = normalizeApiKey(process.env.LOCUS_EVAL_API_KEY ?? '');

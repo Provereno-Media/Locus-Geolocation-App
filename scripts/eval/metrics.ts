@@ -1,3 +1,4 @@
+import { groundingStatus } from '../../src/services/geo/grounding';
 import type { Coordinates, GeolocationResult } from '../../src/services/geo/types';
 import type { EvalItem } from './manifest';
 
@@ -58,6 +59,7 @@ export interface Attempt {
   abstained?: boolean;
   leaks: string[];
   groundingQueries: string[];
+  groundingStatus?: ReturnType<typeof groundingStatus>;
   sources: GeolocationResult['sources'];
   evidence?: string[];
   model?: string;
@@ -86,6 +88,7 @@ export function scoreAttempt(
     abstained: r.coordinates === null,
     leaks: findLeaks(r.sources, item.publicUrls),
     groundingQueries: r.groundingQueries,
+    groundingStatus: groundingStatus(r),
     sources: r.sources,
     evidence: r.evidence,
     model: r.model,
@@ -115,6 +118,7 @@ export interface Summary {
   meanConfidenceWrong: number | null;
   groundingQueriesTotal: number;
   groundingQueriesMean: number | null;
+  sourceRate: number | null;
   meanDurationS: number | null;
   modelFallbacks: number;
 }
@@ -137,7 +141,9 @@ export function summarize(attempts: Attempt[]): Summary {
     withinRadiusByDifficulty[difficulty] = share(group.filter((a) => a.withinRadius).length, group.length);
   }
 
-  const queryCounts = attempts.filter((a) => !a.error).map((a) => a.groundingQueries.length);
+  const responses = attempts.filter((a) => !a.error);
+  const queryCounts = responses.map((a) => a.groundingQueries.length);
+  const searched = responses.filter((a) => a.groundingStatus === 'no-sources' || a.groundingStatus === 'sources-returned');
 
   return {
     attempts: attempts.length,
@@ -155,6 +161,7 @@ export function summarize(attempts: Attempt[]): Summary {
     meanConfidenceWrong: mean(answered.filter((a) => !a.withinRadius).map((a) => a.confidence ?? 0)),
     groundingQueriesTotal: queryCounts.reduce((a, b) => a + b, 0),
     groundingQueriesMean: mean(queryCounts),
+    sourceRate: share(searched.filter((a) => a.groundingStatus === 'sources-returned').length, searched.length),
     meanDurationS: mean(attempts.map((a) => a.durationMs / 1000)),
     modelFallbacks: attempts.filter((a) => a.modelFallbackFrom).length,
   };
@@ -176,6 +183,7 @@ export function formatSummary(s: Summary): string {
     `Within distance: ${buckets}; median ${s.medianDistanceKm === null ? '—' : `${s.medianDistanceKm.toFixed(1)} km`}`,
     `Unanswerable: ${s.unanswerable}; abstained ${pct(s.abstainRate)}`,
     `Calibration: Brier ${num(s.brier)}; mean confidence correct ${num(s.meanConfidenceCorrect)} / wrong ${num(s.meanConfidenceWrong)}`,
+    `Search/Maps responses with sources: ${pct(s.sourceRate)}`,
     `Grounding queries: ${s.groundingQueriesTotal} total, ${num(s.groundingQueriesMean, 1)} per answer; mean time ${num(s.meanDurationS, 0)} s`,
   ].join('\n');
 }
